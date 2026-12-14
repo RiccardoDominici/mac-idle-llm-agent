@@ -286,7 +286,10 @@ before that.
 Without Notion everything works with the local queue; skip this section if that is enough.
 
 With Notion, the queue is also a database you can open from anywhere: add a row to add a task, read
-outcomes in the morning.
+outcomes in the morning. Because a task is just a row, anything else that can write to Notion —
+another AI agent through the Notion API or a Notion MCP server, a script, an automation — can give
+the agent work and read the result back from the same row. The local queue stays the source of
+truth, so a Notion outage only delays the copy.
 
 1. **Create an integration.** Go to <https://www.notion.so/my-integrations>, create a new *internal*
    integration in your workspace, with the capabilities to read, update and insert content. Copy its
@@ -326,9 +329,9 @@ outcomes in the morning.
    `✓ Notion queue: reachable, schema matches the mapping`.
 
 `data_source_id` is what turns the Notion queue on. `database_id` is only used for the **Open
-queue** item of the menu.
+task queue in Notion** item of the menu.
 
-To add a task from Notion, create a row with **Title**, **Type** (one of the six types),
+To add a task from Notion, create a row with **Title**, **Type** (one of the seven types),
 **Instructions**, **Folder** where the type needs one, and **State** = `Queued`. Rows with an empty
 Type, or an empty or unknown State, are skipped until you complete them; a row whose Type is not one
 of the types ends as `Failed`, with an outcome that says so. The agent picks new rows up when it next looks for work, at

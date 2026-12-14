@@ -106,7 +106,7 @@ The app, Idle Agent, shown here on demo data (`IdleAgent --demo-api`).
 | A model | a GGUF chat model with tool-calling support |
 | Xcode Command Line Tools | `swiftc`, to build the menu bar app, and `git` (`xcode-select --install`) |
 
-Notion is optional.
+Notion is optional: see [Why connect Notion](#why-connect-notion).
 
 ## Quick start
 
@@ -148,6 +148,43 @@ whenever you like with `idle-agent add`. For a full rehearsal choose **Start wor
 the menu bar.
 
 Starting from a clean Mac, or want Notion? Follow **[docs/setup.md](docs/setup.md)**.
+
+## Why connect Notion
+
+Without Notion the queue lives in a SQLite file on the Mac: you add tasks from the app (**New
+Task…**) or with `idle-agent add`, and you can only do it while you are at that Mac. Connecting a
+Notion database turns the queue into something you, and other programs, can reach from anywhere:
+
+- **Add a task at any moment, from any device.** A new row with State `Queued` is a new task: write
+  it from your phone on the train, and the agent picks it up the next time the Mac is free (it looks
+  at most once a minute, and only works while you are away).
+- **Other agents can give it work.** Anything that can write to Notion — another AI agent with the
+  Notion API or a Notion MCP server, a script, an automation — can queue a task by creating a row,
+  and read the outcome later in the same row. The idle Mac becomes a shared worker for them.
+- **Results where you already look.** State, outcome, duration, attempts and the path of the result
+  are written back to the row; tasks that need your review show up as `Needs review`.
+- **A morning report**, optionally posted as a row of a second database (the `report` section of
+  the configuration).
+- **Nothing breaks when Notion does not answer.** The local SQLite queue stays the source of truth:
+  changes are kept and sent later, and the agent keeps working on what it already has.
+
+Setting it up takes about five minutes:
+
+1. Create an *internal* integration at <https://www.notion.so/my-integrations> (read, update and
+   insert content) and copy its token.
+2. Save the token, readable only by you: `pbpaste > ~/.config/mac-idle-llm-agent/notion_token` and
+   `chmod 600` on it (or **Notion › Replace Token…** in the app).
+3. In Notion, open the page that will contain the queue and add the integration under **•••** →
+   **Connections**.
+4. Run `idle-agent notion-setup --parent-page "<url of that page>"`: it creates the database and
+   prints its `database_id` and `data_source_id`.
+5. Put the two ids in the `notion` section of the configuration (or in the app's **Notion** pane),
+   restart the agent, and check with `idle-agent doctor` or **Test Connection** in the app.
+
+Columns in another language, an existing database, and the report database are covered in
+[docs/setup.md](docs/setup.md#10-optional-the-queue-in-notion). The token stays in its file on the
+Mac: it is never written to Notion, the journal or the model's environment. Do not put secrets in
+task instructions: the model reads them.
 
 ## Documentation
 
