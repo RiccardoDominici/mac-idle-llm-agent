@@ -1,0 +1,69 @@
+{
+  "_comment": "Copy to ~/.config/mac-idle-llm-agent/config.json (install.sh does it). Every key is optional and shown with its default; the only one you must set is model.server_cmd. Keys starting with _ are comments. Unknown keys are rejected.",
+
+  "data_dir": "~/.local/share/mac-idle-llm-agent",
+  "work_dir": "~/idle-agent-work",
+  "output_language": "English",
+
+  "_comment_guard": "When the agent may work: after idle_min minutes without keyboard/mouse input, or after idle_night_min between night_start and night_end (hours, local time). It never starts on battery, with the lid closed, in Low Power Mode, under a thermal warning, or with more than swap_max_mb of swap in use.",
+  "idle_min": 30,
+  "night_start": 1,
+  "night_end": 7,
+  "idle_night_min": 5,
+  "swap_max_mb": 12000, "swap_growth_max_mb": 2500, "memory_stops_max": 3,
+
+  "_comment_execution": "Per-task limits: minutes of model time (some task types set their own), identical tool calls in a row / in total before the run is stopped as a loop, attempts before a task is marked Failed. A model generating fewer than min_generation_tps tokens per second for slow_window_s seconds is thrashing: the task is requeued and the agent pauses 30 minutes (0 disables the check).",
+  "task_limit_min": 0,
+  "loop_in_a_row": 3,
+  "loop_total": 5,
+  "max_attempts": 2,
+  "min_generation_tps": 1.0,
+  "slow_window_s": 120,
+
+  "_comment_freeze": "freeze_apps: while the model works, stop (SIGSTOP) the GUI apps under /Applications, ~/Applications and /System/Applications, so that their memory is paged out once and stays out; they are started again (SIGCONT) exactly as they were when the work ends or at the first key press or mouse move. Off by default. Never frozen, whatever you set: Docker and virtual machines, terminal emulators, Claude, code editors, password managers, VPN and fan-control tools, menu bar apps, apps playing audio or owning an event tap, and more (idle-agent freeze --dry-run lists what would be frozen and why the rest is not). freeze_never adds your own: app names, bundle ids or process names, with * ? wildcards, e.g. [\"Spotify\", \"com.example.*\"]; a pattern containing / is matched against paths. freeze_also names menu bar or background apps (no Dock icon) to freeze as well. The menu bar app keeps its own list in <data_dir>/freeze-never.json.",
+  "freeze_apps": false,
+  "freeze_never": [],
+  "freeze_also": [],
+
+  "_comment_proactive": "Tasks the agent gives itself when the queue is empty at night. proactive_memory_dirs: folders of Markdown notes, or single Markdown files, to fact-check and tidy up (proposals only); proactive_cleanup_dirs: folders to inspect for clean-up (a report only). Entries are paths or glob patterns, expanded every night: * ? [..] inside one path segment, ** for up to 3 folders (hidden folders, node_modules, build and virtual-environment folders are never entered), e.g. \"~/notes\", \"~/.claude/projects/*/memory\", \"~/code/**/AGENTS.md\", \"~/code/*\". Each source gets at most one task a week, the one checked longest ago first. proactive_max_per_night caps the proactive tasks created per night; 0 (or null) = no cap: the agent goes on as long as it may work. memory_stale_days: the fact check calls a note old when it was not touched for longer.",
+  "proactive_max_per_night": 0,
+  "proactive_memory_dirs": [],
+  "proactive_cleanup_dirs": [],
+  "memory_stale_days": 90,
+
+  "_comment_lessons": "The agent's own memory: when you accept a self_improvement task (idle-agent review ID --accept) each of its proposals is saved as a lesson in <data_dir>/lessons and added to the prompts of that task type, newest first, up to lessons_max_chars characters per prompt (0 = never add lessons). `idle-agent lessons` lists them and shows whether they helped.",
+  "lessons_max_chars": 2000,
+
+  "model": {
+    "_comment": "REQUIRED: server_cmd, the full command line of your model server as a list, e.g. [\"llama-server\", \"-m\", \"/path/to/model.gguf\", \"--port\", \"8099\", \"-c\", \"65536\", \"--jinja\"]; it must answer GET /health and serve an OpenAI-compatible API under /v1 at server_url (llama.cpp's llama-server does). context_window must match what the server is started with. sampling is merged into every request, e.g. {\"temperature\": 0.7, \"top_p\": 0.8}. Compaction thresholds are derived from context_window; set compaction_reserve / compaction_keep_recent at the top level to override. kv_resume (llama.cpp only; \"auto\" = on when the executable of server_cmd is called llama-server, true / false force it): the agent adds --slot-save-path <data_dir>/kv to server_cmd, saves the model's KV cache while a task runs (at most every kv_save_interval_s seconds, and only when the conversation has grown by kv_min_new_tokens tokens since the last save) and restores it when the task resumes, so the conversation is not read again from the start; kv_max_disk_mb caps the folder. thinking: pi's thinking level, \"off\" or minimal / low / medium / high / xhigh; when it is not off the server must allow thinking (llama-server: --reasoning on, and --reasoning-budget N caps one answer's thinking).",
+    "server_cmd": [],
+    "server_url": "http://127.0.0.1:8099",
+    "start_timeout_s": 900,
+    "pi_provider": "local",
+    "pi_model_id": "local-model",
+    "pi_model_name": "",
+    "context_window": 65536,
+    "max_tokens": 4096,
+    "sampling": {},
+    "kv_resume": "auto",
+    "kv_save_interval_s": 300,
+    "kv_min_new_tokens": 8000,
+    "kv_max_disk_mb": 8000,
+    "thinking": "off"
+  },
+
+  "notion": {
+    "_comment": "Optional. Leave data_source_id empty to use only the local queue. `idle-agent notion-setup --parent-page PAGE_ID` creates the database and prints both ids. token_file holds the integration token (chmod 600). mapping renames properties and select options if your database is not in English, e.g. {\"properties\": {\"title\": \"Titolo\"}, \"states\": {\"Queued\": \"In attesa\"}, \"types\": {\"research\": \"ricerca\", \"generic\": \"generico\"}, \"priorities\": {\"high\": \"Alta\"}}.",
+    "token_file": "~/.config/mac-idle-llm-agent/notion_token",
+    "database_id": "",
+    "data_source_id": "",
+    "mapping": {}
+  },
+
+  "report": {
+    "_comment": "The morning report is always saved under <data_dir>/journal/tasks/reports/. Set notion_data_source_id to also publish it as a row of a Notion data source; mapping says which columns to fill: {\"title\": \"Title\", \"due\": \"\", \"sender\": \"\", \"select\": {\"Column\": \"Option\"}, \"text\": {\"Column\": \"text\"}}.",
+    "notion_data_source_id": "",
+    "sender": "mac-idle-llm-agent",
+    "mapping": {}
+  }
+}

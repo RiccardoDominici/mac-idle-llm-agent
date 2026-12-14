@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Screen saver + menu bar app, started at login. It reads status.json and writes its control files in the
+     data directory of the agent's configuration, which install.sh resolves and passes here. -->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>io.github.mac-idle-llm-agent.app</string>
+  <key>ProgramArguments</key>
+  <array><string>__APP__/Contents/MacOS/IdleAgent</string></array>
+  <key>EnvironmentVariables</key>
+  <dict><key>IDLE_AGENT_DATA_DIR</key><string>__DATA_DIR__</string></dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
+  <key>ProcessType</key><string>Interactive</string>
+</dict>
+</plist>

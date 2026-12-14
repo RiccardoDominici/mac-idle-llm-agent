@@ -1,0 +1,9 @@
+[project]
+name = "mac-idle-llm-agent"
+version = "0.1.0"
+description = "Idle-time agent: runs a local LLM coding agent on a Mac only while the user is away"
+requires-python = ">=3.10"
+license = {text = "MIT"}
+
+[project.scripts]
+idle-agent = "idle_agent.cli:main"

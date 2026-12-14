@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Main loop: always running in the user session (needed to read idle time and lock state);
+     it decides by itself when to start the model. KeepAlive restarts it if it ever exits. -->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>io.github.mac-idle-llm-agent.agent</string>
+  <key>ProgramArguments</key>
+  <array><string>__HOME__/.local/bin/idle-agent</string><string>run</string></array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>60</integer>
+  <key>ExitTimeOut</key><integer>40</integer>
+  <key>EnvironmentVariables</key>
+  <dict><key>PATH</key><string>__PATH__</string></dict>
+  <key>StandardOutPath</key><string>__DATA_DIR__/journal/launchd.out.log</string>
+  <key>StandardErrorPath</key><string>__DATA_DIR__/journal/launchd.err.log</string>
+</dict>
+</plist>

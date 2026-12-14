@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+.venv/
+*.sqlite
+*.log
+status.json
+config.local.toml
+/build/
+screensaver/.build/
+screensaver/build/
+screensaver/build.noindex/

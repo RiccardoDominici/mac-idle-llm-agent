@@ -1,0 +1,37 @@
+; sandbox-exec profile for pi and for every command that runs model-written code.
+; Filled in by idle_agent/execution/sandbox.py. SBPL is last-match-wins, so the order matters:
+; writes are denied everywhere, then allowed in a few places; the read denials on secrets come
+; last and therefore win over everything (even inside a writable directory).
+(version 1)
+(allow default)
+(deny file-write*)
+(allow file-write*
+@@WRITABLE@@
+  (subpath "/private/tmp")
+  (subpath "/private/var/folders")
+  (subpath "/dev"))
+(deny file-read*
+@@SECRETS@@
+  (regex #"/\.env(\.[^/]*)?$"))
+; Local services: only the model server (the port of model.server_url) is reachable. Everything else on this Mac is off
+; limits — other local services may accept control commands, and Docker's socket controls containers.
+; Order matters here too: the unix-socket rules come first. Placed after the model-port allowance, the
+; unix-socket denial also swallowed TCP connections to some allowed ports (measured: some port numbers
+; were refused and others passed), so the model port must be the last word on network-outbound.
+(deny network-outbound (remote unix-socket))
+(allow network-outbound (remote unix-socket (path-literal "/private/var/run/mDNSResponder")))   ; DNS
+(deny network-outbound (remote ip "localhost:*"))
+(allow network-outbound (remote ip "localhost:@@MODEL_PORT@@"))
+(deny file-read* file-write* (regex #"docker\.sock$"))
+; Programs that act on the system or on other apps.
+(deny process-exec
+  (literal "/usr/local/bin/docker")
+  (literal "/opt/homebrew/bin/docker")
+  (literal "/bin/launchctl")
+  (literal "/usr/bin/osascript")
+  (literal "/usr/bin/security")
+  (literal "/usr/bin/sudo")
+  (literal "/usr/sbin/systemsetup")
+  (literal "/usr/bin/pmset")
+  (literal "/usr/bin/defaults")
+  (literal "/usr/sbin/sysctl"))
