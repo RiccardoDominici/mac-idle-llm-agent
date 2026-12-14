@@ -114,6 +114,9 @@ FIELDS: tuple[Field, ...] = (
        "30 minutes.", advanced=True, min=0),
     _f("task_limit_min", "Limits", "Task time limit (min)", "int",
        "Minutes of model time after which a task is stopped. 0 = no limit: a task may take the whole night.", min=0),
+    _f("tool_call_max_min", "Limits", "Tool call time limit (min)", "int",
+       "A single command of the model that runs for longer than this many minutes is killed; the task goes "
+       "on. 0 = no limit.", min=0, max=1440),
     _f("max_attempts", "Limits", "Attempts per task", "int",
        "Attempts before a task whose check fails is marked Failed. Interruptions are not attempts.", min=1),
     _f("loop_in_a_row", "Limits", "Loop: same call in a row", "int",

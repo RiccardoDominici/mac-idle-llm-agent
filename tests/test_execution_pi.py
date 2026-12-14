@@ -125,6 +125,42 @@ class TestPi(Base):
         time.sleep(0.2)
         self.assertFalse(alive(int(pidfile.read_text())))
 
+    def test_a_tool_call_over_its_limit_is_killed_and_pi_goes_on(self):
+        pidfile = self.work / "pid"
+        self.fake("hang", {"a.txt": "written after the failed command"}, PI_FAKE_PID=str(pidfile))
+        self.cfg.tool_call_max_min = 0.5 / 60
+        events = []
+        es = self.launch(on_event=lambda name, **f: events.append((name, f)))
+        self.assertEqual((es.end_reason, es.rc), ("finished", 0), es.detail)        # pi itself was not touched
+        self.assertLess(es.seconds, 10)
+        self.assertFalse(alive(int(pidfile.read_text())), "the command survived")
+        self.assertFalse((self.work / "after-the-kill").exists(), "the shell went on to the next command")
+        self.assertEqual((self.work / "a.txt").read_text(), "written after the failed command")
+        names = [n for n, _ in events]
+        self.assertEqual(names, ["tool_call", "tool_call_timeout", "tool_call"])
+        self.assertEqual(events[0][1], {"tool": "bash", "command": "sleep 300; touch after-the-kill"})
+        timeout = events[1][1]
+        self.assertEqual((timeout["tool"], timeout["command"]), ("bash", "sleep 300; touch after-the-kill"))
+        self.assertGreaterEqual(timeout["killed"], 2)                              # the shell and its sleep
+
+    def test_no_limit_leaves_a_long_tool_call_alone(self):
+        pidfile = self.work / "pid"
+        self.fake("hang", PI_FAKE_PID=str(pidfile))
+        self.cfg.tool_call_max_min = 0
+        es = self.launch(limit_s=1.5)
+        self.assertEqual(es.end_reason, "time")
+
+    def test_a_tool_call_with_nothing_to_kill_ends_the_run(self):
+        self.fake("hang_inside")
+        self.cfg.tool_call_max_min = 0.3 / 60
+        events = []
+        es = self.launch(on_event=lambda name, **f: events.append((name, f)), tool_give_up_s=0.5)
+        self.assertEqual(es.end_reason, "tool")
+        self.assertIn("the read call", es.detail)
+        self.assertIn("did not end", es.detail)
+        self.assertLess(es.seconds, 10)
+        self.assertEqual([(n, f.get("killed")) for n, f in events], [("tool_call", None), ("tool_call_timeout", 0)])
+
     def crawl(self, **how):
         self.fake("crawl", PI_FAKE_CRAWL=json.dumps(how))
         self.cfg.min_generation_tps, self.cfg.slow_window_s = 5.0, 1.0

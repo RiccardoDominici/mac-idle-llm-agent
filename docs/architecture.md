@@ -58,7 +58,7 @@ How the pieces fit together. The reasons behind the decisions are in [design.md]
 | Sources | `idle_agent/sources.py` | expands the configured paths and glob patterns into folders of notes, single files, folders to inspect |
 | Lessons | `idle_agent/lessons.py` | the agent's own memory: stores accepted proposals, builds the block added to prompts, before/after statistics |
 | Model server | `idle_agent/server.py` | start, health wait, stop, keep-awake |
-| Executor | `idle_agent/execution/` | `run_task.py` (one task end to end), `workcopy.py`, `sandbox.py`, `pi.py`, `stream.py` (live parser), `resume.py`, `processes.py` |
+| Executor | `idle_agent/execution/` | `run_task.py` (one task end to end), `workcopy.py`, `sandbox.py`, `pi.py`, `stream.py` (live parser), `toolwatch.py` (the time limit of one tool call), `resume.py`, `processes.py` |
 | Task types | `idle_agent/tasks/` | one module per type: prompt, loop limit, check; `inventory.py` (cleanup) and `factcheck.py` (memory) are the code that prepares facts for the model |
 | Journal | `idle_agent/journal.py` | append-only events and per-task files, with secret masking |
 | Report | `idle_agent/report.py` | the morning report |
@@ -195,7 +195,9 @@ than 60 seconds old.
    Its JSON event stream is copied to the journal and parsed live: tool calls (steps), tokens, the
    context size, compactions, the last text. The run is ended from outside when `task_limit_min` (if set)
    passes, when a loop is detected (same tool call `loop_in_a_row` times in a row or `loop_total`
-   times in all), when the loop says stop, or when the model generates too slowly (below). Ending means killing the whole process group and any
+   times in all), when the loop says stop, when the model generates too slowly (below), or when a tool call
+   outlived both `tool_call_max_min` and the kill of its own processes (`toolwatch.py`: normally only the
+   tool's processes are killed and pi goes on). Ending means killing the whole process group and any
    descendant that left it, with SIGTERM and then SIGKILL after 5 seconds.
 6. **Stopped from outside** → the task goes back to `Queued`, attempts unchanged, the record keeps
    the seconds spent. End of this run. **Stopped for slow generation** → exactly the same, plus a
@@ -479,7 +481,7 @@ The work directory, default `~/idle-agent-work` (`work_dir`):
 <id>/
   work/                      the working copy: a git worktree, or a folder with the result file
   work.sb                    the sandbox profile of the last run
-  work.snapshot.json         before-snapshot of the inspected folder (memory, cleanup)
+  work.snapshot.json         snapshot of the inspected folder (cleanup: before the work; memory: renewed around every run of pi)
   work.factcheck.json        the fact check of the notes (memory), kept where the model cannot write
   work-2/ …                  the copy of a second attempt (not for generic: it continues in work/)
 ```

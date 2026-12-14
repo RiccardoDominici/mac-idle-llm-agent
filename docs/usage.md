@@ -394,8 +394,17 @@ a note; a merge item names at least two notes; every note named exists; **every 
 claim has an item under "Possibly outdated" that names the note and quotes the failing claim**;
 "Fact check" states the numbers of checked and failed claims, **equal to the ones the code
 counted** (the model's copy of `FACTCHECK.md` is not trusted: the numbers are kept outside the
-working copy); the source is byte-for-byte as it was before the run. For a single file only that
-file is compared, not the project around it.
+working copy); the model did not change the source. For a single file only that file is compared,
+not the project around it.
+
+The notes are yours and you go on editing them while a task waits (an attempt can be interrupted and
+resumed over days), so the comparison follows the runs of pi: the source is snapshotted when each
+run starts and when it ends. A change **between** the runs was not made by the model and never
+fails the check. A change **during** a run fails it (`the notes were modified: …`) only where the
+sandbox would let the model write the source, that is under the temporary folders; anywhere else the
+sandbox denies the write, so that change was not the model's either. In both cases the outcome says
+`the notes changed meanwhile, not by the model (…)`: read the proposal knowing that it may describe
+an older version of those notes. Without a snapshot to compare with, the check fails.
 
 ### `cleanup`
 
@@ -704,6 +713,8 @@ The main events:
 | `kv_restored`, `kv_restore_failed` | on resume, the checkpoint was loaded back into the server (tokens, seconds); or could not be, and pi reads the conversation again |
 | `kv_removed` | checkpoints of tasks that will not resume were deleted (at startup and before a model start) |
 | `compaction` | pi compacted the conversation during the run |
+| `tool_call` | the model started a tool call: the tool and the (shortened) command. A call that hangs is the last of these |
+| `tool_call_timeout` | a tool call ran for longer than `tool_call_max_min`: the tool, the command, the seconds, and how many processes were killed (`killed`; 0 = it runs inside pi, which is ended five minutes later if the call is still there) |
 | `stop_detected` | the moment the stop was seen (the model server gets SIGTERM right then), with the reason taken from the very reading that triggered it |
 | `interruption` | work was stopped, with the reason (user back, `STOP_NOW`, swap too high, slow generation). A swap reason gives the reading, and for a growth stop how much it grew since the model loaded |
 | `slow_generation` | a task was stopped and requeued because the model wrote fewer than `min_generation_tps` tokens per second (measured rate, window) |

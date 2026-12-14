@@ -135,6 +135,9 @@ class Config:
     rehearsal_ignore_presence: bool = False   # REHEARSAL ONLY: act as if the user were away
     # execution
     task_limit_min: int = 0     # 0 = no time limit: a task may take the whole night (loops are still stopped)
+    # one tool call (a shell command of the model) running longer than this many minutes has its processes
+    # killed; pi and the task go on. 0 = no limit
+    tool_call_max_min: int = 20
     loop_in_a_row: int = 3
     loop_total: int = 5
     max_attempts: int = 2

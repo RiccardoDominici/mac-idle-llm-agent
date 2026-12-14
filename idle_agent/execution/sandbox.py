@@ -5,6 +5,7 @@ Reads: everything except the secrets below (and any `.env` file, by regex). Netw
 """
 from __future__ import annotations
 
+import re
 import subprocess
 from pathlib import Path
 from typing import Iterable, Sequence
@@ -63,6 +64,45 @@ def write_profile(dest: Path, writable: Sequence[Path], extra_denied: Sequence[P
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_text(profile_text(writable, extra_denied, home, model_port))
     return dest
+
+
+_WRITE_RULE = "(allow file-write*"
+_SUBPATH = re.compile(r'^\s+\(subpath "([^"]+)"\)+\s*$')
+
+
+def writable_roots(profile: Path | None) -> list[Path] | None:
+    """The folders a written profile lets the sandboxed process write, read back from the profile
+    itself. None when that cannot be told for sure: no profile, more than one write rule, or a
+    write rule with anything but `subpath` lines (whoever asks must then assume the worst)."""
+    try:
+        lines = Path(profile).read_text().splitlines()
+    except (OSError, TypeError):
+        return None
+    if sum(_WRITE_RULE in line for line in lines) != 1:
+        return None
+    roots: list[Path] = []
+    for line in lines[next(i for i, line in enumerate(lines) if _WRITE_RULE in line) + 1:]:
+        if not line[:1].isspace():
+            break
+        m = _SUBPATH.match(line)
+        if not m:
+            return None
+        roots.append(Path(m.group(1)))
+    return roots or None
+
+
+def can_write(profile: Path | None, path: Path) -> bool:
+    """Whether a process under this profile could write `path` or something inside it. True when
+    unsure. Used by checks that must tell a change the model made from one it cannot have made."""
+    roots = writable_roots(profile)
+    if roots is None:
+        return True
+    target = Path(path).resolve()
+    for root in roots:
+        root = root.resolve()
+        if target == root or root in target.parents or target in root.parents:
+            return True
+    return False
 
 
 def command(profile: Path, cmd: Sequence[str]) -> list[str]:

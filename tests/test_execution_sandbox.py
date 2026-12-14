@@ -82,6 +82,32 @@ class TestSandbox(Base):
         rc, out = self.run_sb("/bin/sh", "-c", "echo x > inside.txt && cat inside.txt")
         self.assertEqual((rc, out.strip()), (0, "x"))
 
+    def test_the_profile_says_what_it_lets_write(self):
+        """can_write must agree with what the real sandbox does (the test above)."""
+        roots = sandbox.writable_roots(self.profile)
+        self.assertIn(self.work, roots)
+        for always in ("/private/tmp", "/private/var/folders", "/dev"):
+            self.assertIn(Path(always), roots)
+        self.assertTrue(sandbox.can_write(self.profile, self.work / "new.txt"))
+        self.assertTrue(sandbox.can_write(self.profile, self.tmp / "notes"))       # a temporary folder
+        self.assertTrue(sandbox.can_write(self.profile, self.home))                # it contains the working copy
+        self.assertFalse(sandbox.can_write(self.profile, self.home / "notes"))
+        self.assertFalse(sandbox.can_write(self.profile, self.home / "public.txt"))
+
+    def test_a_profile_that_cannot_be_understood_counts_as_writable(self):
+        target = self.home / "notes"
+        self.assertTrue(sandbox.can_write(None, target))
+        self.assertTrue(sandbox.can_write(self.tmp / "missing.sb", target))
+        text = self.profile.read_text()
+        odd = self.tmp / "odd.sb"
+        odd.write_text(text + '(allow file-write* (subpath "/Users"))\n')         # a second write rule
+        self.assertIsNone(sandbox.writable_roots(odd))
+        odd.write_text(text.replace('  (subpath "/dev"))', '  (regex #"notes")\n  (subpath "/dev"))'))
+        self.assertIsNone(sandbox.writable_roots(odd))
+        self.assertTrue(sandbox.can_write(odd, target))
+        odd.write_text("(version 1)\n(allow default)\n")                           # no write rule at all
+        self.assertTrue(sandbox.can_write(odd, target))
+
     def test_timeout_kills(self):
         rc, out, timed_out = sandbox.run(self.profile, ["/bin/sleep", "30"], self.work, 0.5)
         self.assertTrue(timed_out)

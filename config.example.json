@@ -12,8 +12,9 @@
   "idle_night_min": 5,
   "swap_max_mb": 12000, "swap_growth_max_mb": 2500, "memory_stops_max": 3,
 
-  "_comment_execution": "Per-task limits: minutes of model time (some task types set their own), identical tool calls in a row / in total before the run is stopped as a loop, attempts before a task is marked Failed. A model generating fewer than min_generation_tps tokens per second for slow_window_s seconds is thrashing: the task is requeued and the agent pauses 30 minutes (0 disables the check).",
+  "_comment_execution": "Per-task limits: minutes of model time (some task types set their own), minutes one single command of the model may run before it is killed and the task goes on (0 = no limit), identical tool calls in a row / in total before the run is stopped as a loop, attempts before a task is marked Failed. A model generating fewer than min_generation_tps tokens per second for slow_window_s seconds is thrashing: the task is requeued and the agent pauses 30 minutes (0 disables the check).",
   "task_limit_min": 0,
+  "tool_call_max_min": 20,
   "loop_in_a_row": 3,
   "loop_total": 5,
   "max_attempts": 2,

@@ -21,6 +21,7 @@ from idle_agent import leftovers
 from idle_agent.config import Config
 from idle_agent.execution import sandbox
 from idle_agent.execution.stream import PiStream
+from idle_agent.execution.toolwatch import GIVE_UP_S, ToolWatch
 from idle_agent.execution.processes import clean_env, kill_group
 from idle_agent.journal import folder as journal_folder
 
@@ -29,7 +30,7 @@ PI_FLAGS = ("-p", "--mode", "json", "-nc", "-ne", "-ns", "-np", "--no-mcp", "--n
 
 @dataclasses.dataclass
 class PiRun:
-    end_reason: str            # "finished" | "time" | "loop" | "stopped" | "slow" | "error"
+    end_reason: str            # "finished" | "time" | "loop" | "stopped" | "slow" | "tool" | "error"
     seconds: float
     steps: int
     tok_in: int
@@ -93,13 +94,17 @@ def run_pi(task_id: str, prompt: str, work: Path, cfg: Config, profile: Path, *,
               pi_cmd: Sequence[str] | None = None, stop_interval: float = 2.0,
               kill_grace: float = 2.0, session: str | None = None,
            progress: Callable[[float | None], None] | None = None, checkpoint=None,
-           env_extra: dict[str, str] | None = None) -> PiRun:
+           env_extra: dict[str, str] | None = None,
+           on_event: Callable[..., None] | None = None, tool_give_up_s: float = GIVE_UP_S) -> PiRun:
     """`profile` must allow writes to work, agent_dir(cfg) and sessions_dir(cfg, id).
 
     `session`: pi session id; the same id again continues that conversation (resume).
     `progress`: called from the reader thread with the rolling tokens/s whenever it changes.
     `checkpoint`: a kv.Checkpointer; ticked at every stop poll that said "go on", closed when pi ends.
-    `env_extra`: variables the task type adds to the clean environment (tasks/base.py `environment`)."""
+    `env_extra`: variables the task type adds to the clean environment (tasks/base.py `environment`).
+    `on_event`: called as on_event(name, **fields) with the journal events of the tool calls
+    (execution/toolwatch.py: `tool_call`, `tool_call_timeout`), from the reader thread and from here.
+    `tool_give_up_s`: how long after its tools were killed a call may still run before pi is ended."""
     # everything about a task lives in its journal folder (docs/design.md §8-bis)
     log_dir = journal_folder(cfg.data_dir) / "tasks" / task_id
     log_dir.mkdir(parents=True, exist_ok=True)
@@ -116,7 +121,9 @@ def run_pi(task_id: str, prompt: str, work: Path, cfg: Config, profile: Path, *,
                                     *(("--session-id", session) if session else ()), prompt])
     env = clean_env({**(env_extra or {}), "PI_CODING_AGENT_DIR": str(agent)})
     stream, in_loop = PiStream(), threading.Event()
-    state: dict = {"loop": "", "slow": None}
+    # one tool call may not run longer than this: its processes are killed, pi goes on (toolwatch.py)
+    tools = ToolWatch(cfg.tool_call_max_min * 60, on_event, give_up_s=tool_give_up_s)
+    state: dict = {"loop": "", "slow": None, "tool": ""}
     rate: dict = {"value": None}
 
     def read(p: subprocess.Popen, out) -> None:
@@ -124,6 +131,7 @@ def run_pi(task_id: str, prompt: str, work: Path, cfg: Config, profile: Path, *,
             out.write(raw)
             out.flush()
             stream.line(raw)
+            tools.line(raw)
             if progress is not None and stream.tokens_per_s != rate["value"]:
                 rate["value"] = stream.tokens_per_s
                 progress(rate["value"])
@@ -161,6 +169,10 @@ def run_pi(task_id: str, prompt: str, work: Path, cfg: Config, profile: Path, *,
                     state["slow"] = stream.slow_rate(cfg.min_generation_tps, cfg.slow_window_s)
                     if state["slow"] is not None:
                         reason = "slow"
+                if not reason:
+                    state["tool"] = tools.poll(p.pid)
+                    if state["tool"]:
+                        reason = "tool"
                 if reason:
                     break
                 in_loop.wait(0.1)
@@ -181,6 +193,8 @@ def run_pi(task_id: str, prompt: str, work: Path, cfg: Config, profile: Path, *,
         reason = "loop"
     if reason == "loop":
         detail = state["loop"]
+    elif reason == "tool":
+        detail = state["tool"]
     elif reason == "slow":
         detail = (f"{state['slow']:.1f} tokens/s over the last {cfg.slow_window_s:.0f} s, "
                   f"minimum {cfg.min_generation_tps:g}")

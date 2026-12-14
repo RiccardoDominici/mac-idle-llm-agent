@@ -1,10 +1,12 @@
 """Type "memory": deterministic check (pass and fail cases) and one run end to end with the fake pi."""
+import json
 import unittest
 from unittest import mock
 
 from idle_agent.tasks.base import handler_for
 from idle_agent.tasks import factcheck
 from idle_agent.tasks.memory import OUTPUT_FILE, factcheck_file, snapshot_file
+from idle_agent.execution import resume
 from idle_agent.execution.workcopy import prepare
 from idle_agent.execution.run_task import run_task
 from idle_agent.model import Task, State, TaskType
@@ -120,15 +122,101 @@ class TestMemory(MemoryBase):
         self.assertTrue(ok, outcome)
         self.assertIn("2 missing links", outcome)
 
-    def test_folder_modified(self):
+    def test_folder_modified_during_a_run(self):
+        """No sandbox profile here, so nothing proves the model could not write: the strict rule."""
         for action, name in ((lambda: (self.notes_dir / "old.md").write_text("changed"), "old.md"),
                              (lambda: (self.notes_dir / "new.md").write_text("x"), "new.md"),
                              (lambda: (self.notes_dir / "mac-limits.md").unlink(), "mac-limits.md")):
+            self.handler.before_run(self.c, self.workcopy.work)
             action()
+            self.handler.after_run(self.c, self.workcopy.work)
             ok, outcome = self.check(PROPOSAL.replace("`mac-limits.md` + ", "`MEMORY.md` + "))
             self.assertFalse(ok)
             self.assertIn("were modified", outcome)
             self.assertIn(name, outcome)
+
+    def run_of_pi(self, during=lambda: None):
+        self.handler.before_run(self.c, self.workcopy.work)
+        during()
+        self.handler.after_run(self.c, self.workcopy.work)
+
+    def test_a_change_between_the_runs_is_not_the_models(self):
+        """The user edits a note while the task waits to be resumed, and another after the last run."""
+        self.run_of_pi()
+        (self.notes_dir / "old.md").write_text("edited by the user between two runs")
+        self.run_of_pi()
+        (self.notes_dir / "mac-memory.md").write_text("edited before a check that was put off")
+        ok, outcome = self.check(PROPOSAL)
+        self.assertTrue(ok, outcome)
+        self.assertIn("changed meanwhile, not by the model (mac-memory.md, old.md)", outcome)
+        self.assertIn("older version", outcome)
+        self.assertNotIn("untouched", outcome)
+
+    def test_untouched_notes_are_said_to_be_untouched(self):
+        self.run_of_pi()
+        self.run_of_pi()
+        self.assertIn("notes untouched", self.check(PROPOSAL)[1])
+
+    def test_a_change_during_an_earlier_run_is_not_forgiven_by_the_next_one(self):
+        self.run_of_pi(lambda: (self.notes_dir / "old.md").write_text("written during run 1"))
+        self.run_of_pi()
+        ok, outcome = self.check(PROPOSAL)
+        self.assertFalse(ok)
+        self.assertIn("were modified: old.md", outcome)
+
+    def test_a_new_fact_check_does_not_forget_a_change_during_a_run(self):
+        """pi may be started again with the full prompt in the same working copy (no session to resume)."""
+        self.run_of_pi(lambda: (self.notes_dir / "old.md").write_text("written during run 1"))
+        (self.notes_dir / "mac-memory.md").write_text("edited by the user, and in the new fact check")
+        self.handler.prompt(self.c, self.workcopy.work)
+        self.run_of_pi()
+        ok, outcome = self.check(PROPOSAL)
+        self.assertFalse(ok)
+        self.assertIn("were modified: old.md (", outcome)
+
+    def test_a_run_the_agent_did_not_survive_counts_as_a_run(self):
+        self.handler.before_run(self.c, self.workcopy.work)       # ...and the agent is killed: no after_run
+        (self.notes_dir / "old.md").write_text("who knows when")
+        self.run_of_pi()
+        self.assertIn("were modified: old.md", self.check(PROPOSAL)[1])
+
+    def test_a_run_still_open_at_the_check_counts_as_a_run(self):
+        self.handler.before_run(self.c, self.workcopy.work)       # no after_run, and then only the check runs
+        (self.notes_dir / "old.md").write_text("who knows when")
+        self.assertIn("were modified: old.md", self.check(PROPOSAL)[1])
+
+    def test_a_change_during_a_run_where_the_sandbox_denies_writes_is_not_the_models(self):
+        self.workcopy.profile = self.tmp / "p.sb"
+        self.workcopy.profile.write_text(f'(version 1)\n(deny file-write*)\n(allow file-write*\n'
+                                         f'  (subpath "{self.workcopy.work}")\n  (subpath "/dev"))\n')
+        self.run_of_pi(lambda: (self.notes_dir / "old.md").write_text("another tool of the user, at night"))
+        ok, outcome = self.check(PROPOSAL)
+        self.assertTrue(ok, outcome)
+        self.assertIn("changed meanwhile, not by the model (old.md)", outcome)
+
+    def test_a_note_removed_meanwhile_may_still_be_named(self):
+        self.run_of_pi()
+        (self.notes_dir / "old.md").unlink()
+        ok, outcome = self.check(PROPOSAL)                        # which names `old.md`
+        self.assertTrue(ok, outcome)
+        ok, outcome = self.check(PROPOSAL.replace("`old.md`: about", "`never-there.md`: about"))
+        self.assertIn("do not exist", outcome)
+
+    def test_a_snapshot_of_an_earlier_version_is_still_read(self):
+        f = snapshot_file(self.workcopy.work)
+        f.write_text(json.dumps(json.loads(f.read_text())["files"]))      # the hashes alone, as it used to be
+        self.run_of_pi()
+        self.assertTrue(self.check(PROPOSAL)[0])
+        self.run_of_pi(lambda: (self.notes_dir / "old.md").write_text("x"))
+        self.assertIn("were modified: old.md", self.check(PROPOSAL)[1])
+
+    def test_a_damaged_snapshot_does_not_pass(self):
+        for text in ("not JSON", "[]", '{"files": {}}'):
+            snapshot_file(self.workcopy.work).write_text(text)
+            self.run_of_pi()
+            ok, outcome = self.check(PROPOSAL)
+            self.assertFalse(ok, text)
+            self.assertIn("snapshot", outcome)
 
     def test_without_snapshot_does_not_pass(self):
         snapshot_file(self.workcopy.work).unlink()
@@ -290,7 +378,9 @@ class TestSingleFile(Base):
     def test_only_the_file_is_watched_not_the_project(self):
         (self.project / "src" / "main.py").write_text("the project goes on changing")
         self.assertTrue(self.check()[0])
+        self.handler.before_run(self.c, self.workcopy.work)
         self.file.write_text("rewritten")
+        self.handler.after_run(self.c, self.workcopy.work)
         self.assertIn("were modified: AGENTS.md", self.check()[1])
 
 
@@ -308,6 +398,20 @@ class TestMemoryRun(MemoryBase):
         c = run_task(self.c, self.cfg, pi_cmd=FAKE_PI)
         self.assertEqual(c.state, State.QUEUED)
         self.assertIn("were modified: old.md", c.outcome)
+
+    def test_the_user_edits_a_note_while_the_task_waits_to_resume(self):
+        """The night that led to this: prepared, interrupted, a note edited by its owner, resumed."""
+        pidfile = self.tmp / "pid"
+        self.fake("slow", PI_FAKE_PID=str(pidfile))
+        c = run_task(self.c, self.cfg, pi_cmd=FAKE_PI, should_stop=pidfile.exists, stop_interval=0.2)
+        self.assertEqual((c.state, c.attempts), (State.QUEUED, 0), c.outcome)
+        self.assertIsNotNone(resume.read(self.cfg.data_dir, c.id))
+        (self.notes_dir / "old.md").write_text("edited by the user the day after")
+        self.fake("ok", {OUTPUT_FILE: PROPOSAL})
+        c = run_task(c, self.cfg, pi_cmd=FAKE_PI)
+        self.assertEqual((c.state, c.attempts), (State.NEEDS_REVIEW, 1), c.outcome)
+        self.assertIn("changed meanwhile, not by the model (old.md)", c.outcome)
+        self.assertEqual(len(self.events("resume")), 1)
 
 
 if __name__ == "__main__":

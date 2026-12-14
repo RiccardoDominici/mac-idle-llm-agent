@@ -34,11 +34,11 @@ as told by environment variables; the executor is pointed at it with `IDLE_AGENT
 
 | Variable | Effect |
 |---|---|
-| `PI_FAKE` | `ok` (default), `loop`, `loop_spread`, `slow`, `error`, `silent` |
+| `PI_FAKE` | `ok` (default), `loop`, `loop_spread`, `slow`, `crawl`, `hang`, `hang_inside`, `error`, `silent` |
 | `PI_FAKE_WRITE` | JSON `{relative path: content}`: files to write in the working copy (mode `ok`) |
 | `PI_FAKE_COMPACT` | if set, mode `ok` also reports one successful compaction |
 | `PI_FAKE_ARGV` | file to which every run appends its arguments as a JSON line |
-| `PI_FAKE_PID` | file where mode `slow` writes the pid of the child it leaves running |
+| `PI_FAKE_PID` | file where modes `slow` and `hang` write the pid of the child they start |
 
 `tests/execution_helpers.py` has the shared fixtures: a temporary configuration, the fake pi, a
 temporary git repository. When a test needs "what the model wrote", it passes it through
@@ -118,7 +118,7 @@ idle_agent/
   guard.py  presence.py      the decision; the sensors
   server.py  leftovers.py    model server lifecycle; cleanup after a crash
   queue/                     base.py (interface), local.py (SQLite), notion.py (client + mirror)
-  execution/                 run_task.py, workcopy.py, sandbox.py, pi.py, stream.py, resume.py, kv.py, processes.py
+  execution/                 run_task.py, workcopy.py, sandbox.py, pi.py, stream.py, toolwatch.py, resume.py, kv.py, processes.py
   tasks/                     one module per task type, plus inventory.py and words.py
   freeze/                    freezing the user's apps while the model works
   proactive.py  sources.py   tasks the agent gives itself; the folders they come from

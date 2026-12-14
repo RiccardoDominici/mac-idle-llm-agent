@@ -2,9 +2,13 @@
 """Fake pi for the tests: prints the same JSONL events as `pi --mode json` (shapes copied from a
 real run) and does what PI_FAKE says. It ignores its arguments (the real pi flags).
 
-PI_FAKE: ok | loop | loop_spread | slow | crawl | error | silent
+PI_FAKE: ok | loop | loop_spread | slow | crawl | hang | hang_inside | error | silent
 PI_FAKE_WRITE: JSON {relative path: content} written in the current directory (mode ok)
-PI_FAKE_PID: file where mode `slow` writes the pid of the child it leaves running
+PI_FAKE_PID: file where modes `slow` and `hang` write the pid of the child they start
+Mode `hang`: one bash call whose command (`sleep 300; touch after-the-kill`, the leader of its own
+  process group, as pi starts them) never returns by itself; when it has ended the call is reported
+  as failed, PI_FAKE_WRITE is written and the run ends well. Mode `hang_inside`: a tool call that
+  never returns and has no process of its own.
 PI_FAKE_ARGV: file where every run appends its argv as one JSON line
 PI_FAKE_CRAWL: JSON for mode `crawl` (one assistant message streamed delta by delta, then the end):
   {"deltas": how many, "every_s": seconds between two, "prefill_s": silence before the first one}
@@ -32,7 +36,8 @@ def assistant(content, stop="toolUse", **extra):
             "stopReason": stop, "timestamp": int(time.time() * 1000), **extra}
 
 
-def call(name, arguments, n=[0]):
+def call(name, arguments, n=[0], during=None):
+    """`during`: what the tool "does" between its start and its end; returns whether it failed."""
     n[0] += 1
     ident = f"call{n[0]}"
     m = assistant([{"type": "toolCall", "id": ident, "name": name, "arguments": arguments}])
@@ -41,8 +46,9 @@ def call(name, arguments, n=[0]):
     time.sleep(0.01)                                      # "generation" takes a little while
     emit({"type": "message_end", "message": m})
     emit({"type": "tool_execution_start", "toolCallId": ident, "toolName": name, "args": arguments})
+    failed = bool(during()) if during else False
     emit({"type": "tool_execution_end", "toolCallId": ident, "toolName": name,
-            "result": {"content": [{"type": "text", "text": "ok"}]}, "isError": False, "durationMs": 1})
+            "result": {"content": [{"type": "text", "text": "ok"}]}, "isError": failed, "durationMs": 1})
     emit({"type": "turn_end", "message": m, "toolResults": []})     # same message again, as pi does
 
 
@@ -69,12 +75,23 @@ emit({"type": "session", "version": 3, "id": "fake", "cwd": os.getcwd()})
 emit({"type": "agent_start"})
 print("non-JSON line the parser must ignore", flush=True)
 
-if MODE == "ok":
+def write_files():
     for name, text in json.loads(os.environ.get("PI_FAKE_WRITE", "{}")).items():
         os.makedirs(os.path.dirname(name) or ".", exist_ok=True)
         with open(name, "w") as f:
             f.write(text)
         call("write", {"path": name, "content": text})
+
+
+def hanging_command():
+    child = subprocess.Popen(["/bin/sh", "-c", "/bin/sleep 300; touch after-the-kill"], start_new_session=True)
+    with open(os.environ["PI_FAKE_PID"], "w") as f:
+        f.write(str(child.pid))
+    return child.wait() != 0
+
+
+if MODE == "ok":
+    write_files()
     if os.environ.get("PI_FAKE_COMPACT"):
         emit({"type": "compaction_start", "reason": "threshold"})
         emit({"type": "compaction_end", "reason": "threshold", "result": {"summary": "..."},
@@ -95,6 +112,12 @@ elif MODE == "slow":
         f.write(str(child.pid))
     call("bash", {"command": "sleep 300"})
     time.sleep(300)
+elif MODE == "hang":
+    call("bash", {"command": "sleep 300; touch after-the-kill"}, during=hanging_command)
+    write_files()
+    end("Done.")
+elif MODE == "hang_inside":
+    call("read", {"path": "a-file-that-never-arrives"}, during=lambda: time.sleep(300))
 elif MODE == "crawl":
     how = {"deltas": 10 ** 6, "every_s": 0.5, "prefill_s": 0.0, **json.loads(os.environ.get("PI_FAKE_CRAWL", "{}"))}
     emit({"type": "turn_start"})

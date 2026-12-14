@@ -98,6 +98,7 @@ which list spares it. To undo a freeze by hand at any time: `idle-agent thaw`.
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `task_limit_min` | number | `0` | Minutes of model time after which a task is stopped (the check still runs on what it wrote). `0` = no limit: a task may take the whole night; loops, slow generation, memory pressure and your return still stop it (it resumes later) |
+| `tool_call_max_min` | number | `20` | Minutes one single tool call (a shell command of the model) may run. After that the processes it started are killed, pi and the task go on: the model gets a failed command (exit code 137) and tries another way. `0` = no limit. See [below](#one-command-that-never-returns) |
 | `loop_in_a_row` | number | `3` | The run is stopped as a loop when the same tool call (same tool, same arguments) is made this many times in a row |
 | `loop_total` | number | `5` | …or this many times in total during the run. The `tests` type uses 12 instead |
 | `max_attempts` | number | `2` | Attempts before a task whose check fails is marked Failed. Interruptions are not attempts |
@@ -111,6 +112,25 @@ on the stream of the message being written. The time the model spends reading th
 produces no output and can legitimately last minutes on a long context: it never counts, and neither
 does the time a tool takes to run. Nothing is decided before `slow_window_s` seconds have passed
 since the first token of a message.
+
+#### One command that never returns
+
+While a tool runs, the model writes nothing: the loop detection and the slow-generation stop cannot
+see a command that hangs (measured in such a night: a `find` over the whole home folder that sat for
+eight and a half hours, with the model loaded, until the user came back). `tool_call_max_min` is
+the limit for one call:
+
+- every tool call is written in the journal when it starts (`tool_call`), so a call that hangs is
+  the last line of the night;
+- when a call has run for longer than the limit, the processes it started are killed
+  (`tool_call_timeout`, with how many). Only descendants of this run of pi are signalled: not pi,
+  not the model server, nothing of yours. The model sees the command fail and goes on. (If the
+  model had started several commands in the same message, the others are killed with it: from
+  outside they cannot be told apart);
+- a call that is still running five minutes after that has no process to kill (it runs inside pi).
+  The run of pi is then ended; it counts as an attempt and the check runs on what was written.
+
+Every prompt also tells the model about the limit, and not to search the whole home folder.
 
 ### Compaction
 
@@ -343,6 +363,7 @@ This is `config.example.json` without its comment keys: every key with its defau
   "memory_stops_max": 3,
 
   "task_limit_min": 0,
+  "tool_call_max_min": 20,
   "loop_in_a_row": 3,
   "loop_total": 5,
   "max_attempts": 2,

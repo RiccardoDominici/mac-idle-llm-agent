@@ -4,8 +4,8 @@ Outcomes (docs/design.md §4, §5):
 - stopped from outside (user back, STOP_NOW): state QUEUED again, `attempts` unchanged, no check;
 - the model generates too slowly (cfg.min_generation_tps: thrashing under memory pressure): the same,
   QUEUED again without counting an attempt, and `on_slow` tells the caller, who frees the model;
-- any other ending (finished, time limit, loop, pi error) counts as one attempt and the check runs
-  anyway: the check is deterministic, so a model that wrote a good result and then looped or ran
+- any other ending (finished, time limit, loop, a tool call that could not be ended, pi error)
+  counts as one attempt and the check runs anyway: the check is deterministic, so a model that wrote a good result and then looped or ran
   out of time still passes; the abnormal ending is noted in `outcome`;
 - check passed → DONE or NEEDS_REVIEW (per type); code types get exactly the files the check saw
   committed on the branch (if running the check changed the set of files, the task does not pass);
@@ -24,14 +24,16 @@ from pathlib import Path
 from typing import Callable, Sequence
 
 from idle_agent import lessons
-from idle_agent.tasks.base import handler_for
+from idle_agent.tasks.base import handler_for, tool_rules
 from idle_agent.config import Config
 from idle_agent.journal import Journal, folder as journal_folder
 from idle_agent.execution import kv, pi, resume, sandbox
+from idle_agent.execution.toolwatch import GIVE_UP_S
 from idle_agent.execution.workcopy import WorkCopyError, prepare
 from idle_agent.model import Task, State, now_iso
 
-END_NOTES = {"time": "time limit exceeded", "loop": "stopped because it was looping", "error": "pi error"}
+END_NOTES = {"time": "time limit exceeded", "loop": "stopped because it was looping", "error": "pi error",
+             "tool": "stopped because a tool call never returned"}
 
 
 def resume_limit(limit: float, spent: float) -> float:
@@ -100,8 +102,10 @@ def _end_dict(es: pi.PiRun) -> dict:
 def run_task(c: Task, cfg: Config, should_stop: Callable[[], bool] = lambda: False,
              pi_cmd: Sequence[str] | None = None, stop_interval: float = 2.0,
              progress: Callable[[float | None], None] | None = None,
-             on_slow: Callable[[float], None] | None = None) -> Task:
-    """`on_slow`: called with the measured tokens/s when pi was stopped because the model was too slow."""
+             on_slow: Callable[[float], None] | None = None,
+             tool_give_up_s: float = GIVE_UP_S) -> Task:
+    """`on_slow`: called with the measured tokens/s when pi was stopped because the model was too slow.
+    `tool_give_up_s`: see pi.run_pi."""
     handler = handler_for(c.type)
     if handler is None:
         _forget(cfg, c.id)
@@ -159,13 +163,21 @@ def run_task(c: Task, cfg: Config, should_stop: Callable[[], bool] = lambda: Fal
             prompt = handler.prompt(c, workcopy.work, output_language=getattr(cfg, "output_language", "English"))
             if rec.previous_failure:
                 prompt = CONTINUE_PROMPT.format(reason=rec.previous_failure) + prompt
-            prompt += _lessons(cfg, c, journal)
+            prompt += tool_rules(cfg.tool_call_max_min) + _lessons(cfg, c, journal)
             journal.save_task_file(c.id, f"prompt-{n}.txt", prompt)
-        es = pi.run_pi(c.id, prompt, workcopy.work, cfg, workcopy.profile,
-                          limit_s=resume_limit(limit, rec.seconds), should_stop=should_stop,
-                          pi_cmd=pi_cmd, stop_interval=stop_interval, session=rec.session, progress=progress,
-                          env_extra=handler.environment(workcopy.work),
-                          checkpoint=kv.Checkpointer(cfg, c.id, journal, saved_tokens=restored))
+        # the model is about to work, and then has stopped: the hooks of a type that watches something
+        # the model must not touch (memory: its notes) see exactly when it could have (tasks/base.py)
+        handler.before_run(c, workcopy.work)
+        try:
+            es = pi.run_pi(c.id, prompt, workcopy.work, cfg, workcopy.profile,
+                           limit_s=resume_limit(limit, rec.seconds), should_stop=should_stop,
+                           pi_cmd=pi_cmd, stop_interval=stop_interval, session=rec.session, progress=progress,
+                           env_extra=handler.environment(workcopy.work),
+                           checkpoint=kv.Checkpointer(cfg, c.id, journal, saved_tokens=restored),
+                           on_event=lambda name, **fields: journal.write(name, task=c.id, **fields),
+                           tool_give_up_s=tool_give_up_s)
+        finally:
+            handler.after_run(c, workcopy.work)
         rec.seconds += es.seconds
         c.duration_min = round(c.duration_min + es.seconds / 60, 2)
         if es.compactions or es.compactions_failed:

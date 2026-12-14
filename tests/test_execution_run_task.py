@@ -39,6 +39,32 @@ class TestRunTask(Base):
         self.assertEqual((c.state, c.attempts), (State.QUEUED, 1))
         self.assertIn("Interrupted", c.outcome)
 
+    def test_tool_calls_are_journaled_and_a_hung_one_is_killed(self):
+        self.fake("hang", {"CLEANUP.md": GOOD_CLEANUP}, PI_FAKE_PID=str(self.tmp / "pid"))
+        self.cfg.tool_call_max_min = 0.5 / 60
+        c = self.execute(self.make_cleanup_task())
+        self.assertEqual((c.state, c.attempts), (State.DONE, 1), c.outcome)        # the task went on and passed
+        started, timeouts = self.events("tool_call"), self.events("tool_call_timeout")
+        self.assertEqual([(r["task"], r["tool"]) for r in started], [(c.id, "bash"), (c.id, "write")])
+        self.assertEqual(len(timeouts), 1)
+        self.assertEqual((timeouts[0]["task"], timeouts[0]["tool"], timeouts[0]["command"]),
+                         (c.id, "bash", "sleep 300; touch after-the-kill"))
+        self.assertGreaterEqual(timeouts[0]["killed"], 1)
+
+    def test_a_tool_call_that_cannot_be_ended_counts_as_an_attempt(self):
+        self.fake("hang_inside")
+        self.cfg.tool_call_max_min = 0.3 / 60
+        c = self.execute(self.make_cleanup_task(), tool_give_up_s=0.5)
+        self.assertEqual((c.state, c.attempts), (State.QUEUED, 1), c.outcome)
+        self.assertIn("stopped because a tool call never returned", c.outcome)
+
+    def test_the_prompt_states_the_limit_of_a_command(self):
+        self.fake("ok", {"CLEANUP.md": GOOD_CLEANUP})
+        c = self.execute(self.make_cleanup_task())
+        prompt = (self.cfg.data_dir / "journal" / "tasks" / c.id / "prompt-1.txt").read_text()
+        self.assertIn("more than 20 minutes is killed", prompt)
+        self.assertIn("Never search or list the whole home folder", prompt)
+
     def test_loop_counts_as_an_attempt(self):
         self.fake("loop")
         c = self.execute(self.make_cleanup_task())

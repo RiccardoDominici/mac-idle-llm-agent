@@ -301,6 +301,20 @@ each model start for tasks that are no longer queued. The folder is capped by `m
 Only with `task_limit_min` set (by default there is no limit): that many minutes of model time
 passed. Either the task is too large for the speed of your model, or the model wandered. Look at the last steps in `pi-N.jsonl`. Split the task.
 
+### `tool_call_timeout` in the journal, or "stopped because a tool call never returned"
+
+One command of the model ran for longer than `tool_call_max_min` minutes (default 20) and its
+processes were killed; the model saw the command fail with exit code 137 and went on. The event
+gives the command. The usual culprit is a search over the whole home folder (`find ~ …`): folders
+of cloud storage under `~/Library` and network volumes can make such a command wait without end,
+all the more while the apps that serve them are frozen (`freeze_apps`). If a legitimate command of
+yours needs longer (a slow test suite), raise the limit.
+
+"stopped because a tool call never returned" in an outcome is the rare second step: five minutes
+after the kill the call was still running, so it had no process to kill (a tool inside pi), and the
+run of pi was ended. It counts as an attempt; the last `tool_call` event of the task says which
+call it was.
+
 ### "pi error"
 
 pi exited with an error or without finishing. Look at `journal/tasks/ID/pi-N.err` and at the server
@@ -322,6 +336,7 @@ rules of each type are in [usage.md](usage.md#task-types). Typical cases:
 | (research) too few sources, or a URL answers 404 | Invented or mistyped sources |
 | (generic) `REPORT.md was not written` | The model stopped (or was stopped: loop, error) before the last step. What it built is still in the workspace named in the outcome, and the retry continues there, told why the check failed |
 | (generic) `Cannot run: the folder to start from is larger than 2 GB…` / `…which the model must not read` | The `--folder` is too big to copy even without dependencies and build outputs, or it is (or contains) a path the sandbox hides, such as your home folder. Point the task at the project folder itself |
+| (memory) `the notes were modified: …` | A note changed while the model was working, in a place the sandbox lets it write (a source under a temporary folder). Changes you make between two runs of a resumed task never fail the check: the outcome then says `the notes changed meanwhile, not by the model` |
 | `running the tests created or modified other files` | The test run left files behind (reports, caches not in the ignore list). Use a `test_command` that does not write into the tree |
 
 A task that fails its check is retried once on a fresh copy (a `generic` task: in the same

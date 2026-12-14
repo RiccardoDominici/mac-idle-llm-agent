@@ -196,6 +196,14 @@ short of memory.
   slow generation, memory, the user, or an optional `task_limit_min`. The run is stopped as a loop when the same tool call (same name, same
   arguments) is made `loop_in_a_row` times in a row or `loop_total` times overall. The whole process
   group is killed.
+- One tool call may run for `tool_call_max_min` minutes (default 20, 0 = no limit). While a tool runs
+  the stream is silent, so nothing above can see a command that never returns, and it would hold the
+  model in memory for the rest of the night. Past the limit only what the tool started is killed —
+  the descendants of this run of pi, never pi, never the model server — so that pi reports a failed
+  command and the model goes on. If the call is still running five minutes later (a tool inside pi,
+  nothing to kill), the run of pi is ended: one attempt, and the check runs. Every tool call is
+  journaled when it starts, and every prompt states the limit and forbids searching the whole home
+  folder.
 - A model that generates slower than `min_generation_tps` tokens per second (default 1) for
   `slow_window_s` seconds (default 120) is thrashing under memory pressure. The run is stopped, the
   task is requeued as after an interruption (no attempt counted, it resumes), the model is unloaded
@@ -262,7 +270,7 @@ short of memory.
 | `research` | no | yes | answer of a sensible length, a Sources section with at least two valid URLs that answer |
 | `tests` | no | yes | only test files changed, at least one new test, the test command passes in the sandbox |
 | `docs` | no | yes | only `.py`/`.md` changed, code identical apart from docstrings, something was added |
-| `memory` | weekly, per configured source (a folder of notes or one Markdown file) and for the lessons folder | yes | the four sections, real note names, every failed fact-check claim reported, the fact-check numbers equal to the code's, notes untouched |
+| `memory` | weekly, per configured source (a folder of notes or one Markdown file) and for the lessons folder | yes | the four sections, real note names, every failed fact-check claim reported, the fact-check numbers equal to the code's, notes not changed by the model |
 | `cleanup` | weekly, per configured folder | yes | suggestions name real paths, inspected folder untouched |
 | `self_improvement` | nightly, only if something failed in the last 14 days | no | proposals cite real failed task ids; nothing is applied |
 | `generic` | no | yes | minimal on purpose: `REPORT.md` written during the task and at least one other file created or changed in the workspace. The model is free inside the workspace (install, build, run, git); the sandbox is the only boundary and nothing it built is verified |
@@ -308,7 +316,12 @@ Decisions:
 - report-only types (`memory`, `cleanup`, `self_improvement`) produce a proposal for a person to
   read. The agent never modifies notes, never deletes files, never changes its own rules;
 - the `cleanup` and `memory` checks prove with a before/after snapshot that the inspected folder was
-  not touched (the sandbox already forbids it; this is defence in depth);
+  not touched (the sandbox already forbids it; this is defence in depth). For `memory` the snapshot
+  is renewed at the start and at the end of every run of pi: the notes are the user's, a task can
+  wait and resume for days, and only a change made while the model works can be the model's. A
+  change between the runs never fails the check; a change during a run fails it only where the
+  sandbox profile would have let pi write (the temporary folders). The outcome names what changed
+  meanwhile. No snapshot is still a failure;
 - `tests` tasks tolerate up to 12 identical tool calls, because re-running the tests after every
   change is normal;
 - checks accept the fixed headings in English and in Italian, so the output language can be changed

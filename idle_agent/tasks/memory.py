@@ -12,6 +12,26 @@ Before pi runs, `prompt()` (the only hook the executor calls before pi) does thr
    `<work>.factcheck.json` NEXT TO the working copy, where the sandbox does not let pi write;
 3. takes a snapshot of the source, stored next to the working copy too (`<work>.snapshot.json`).
 
+The notes belong to the user, who goes on editing them (by hand or through other tools) while a
+task waits in the queue: an attempt can be interrupted and resumed for days. Only a change made
+WHILE THE MODEL WORKS can be the model's. So the snapshot follows the runs of pi: `before_run` and
+`after_run` (called by the executor around every run of pi, resumes included) compare the source
+with the snapshot, file what changed under "between the runs" or "during a run", and replace the
+snapshot. The record also says whether a run is open, so that a run the agent did not survive
+(no `after_run`) counts as "during". The check does the same comparison once more (changes after
+the last run are "between").
+- Changed between the runs: never a failure. It was not the model.
+- Changed during a run: a failure only if the sandbox profile of the task lets pi write the source
+  (`sandbox.can_write`, which says yes when it cannot tell). For a real folder of notes it does
+  not: writes outside the working copy are denied, so that change is someone else's as well, and
+  failing would burn an attempt of a long task for nothing. The profile does allow the temporary
+  folders, though: a source under /tmp or /var/folders is still held to the strict rule.
+- Either way the outcome names the files that changed meanwhile: the fact check and what the model
+  read may be about an older version of them. The names of notes that changed (or were removed)
+  meanwhile are accepted in the proposal.
+A snapshot written by an earlier version (a plain name → hash object) is read as "no run open,
+nothing changed so far".
+
 Check (deterministic):
 1. MEMORY_PROPOSAL.md exists in the working copy;
 2. it has the sections `## To merge`, `## Possibly outdated`, `## Missing links`, `## Fact check`
@@ -25,12 +45,14 @@ Check (deterministic):
 6. every note with a FAILED claim (missing path, broken link, missing command) has an item under
    "Possibly outdated" that names the note and quotes the failing claim;
 7. "Fact check" gives the numbers of checked and failed claims, equal to the ones our code counted;
-8. the source is byte-for-byte as it was before pi ran.
+8. the source was not changed by the model (see above: byte-for-byte equal across every run of pi,
+   wherever the sandbox would have let pi write it).
 
 No snapshot or no saved fact check → the check fails (never "pass because we could not compare").
 """
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 import re
@@ -40,6 +62,7 @@ from idle_agent import sources
 from idle_agent.tasks import factcheck
 from idle_agent.tasks.base import RULES, TaskHandler, register
 from idle_agent.config import Config
+from idle_agent.execution import sandbox
 from idle_agent.execution.workcopy import WorkCopy
 from idle_agent.model import Task, State, TaskType
 
@@ -114,6 +137,47 @@ def snapshot_file(work: Path) -> Path:
 
 def differences(before: dict[str, str], after: dict[str, str]) -> list[str]:
     return sorted(n for n in set(before) | set(after) if before.get(n) != after.get(n))
+
+
+@dataclasses.dataclass
+class Watch:
+    """What `<work>.snapshot.json` holds: the source as last seen, and what changed since the start."""
+    files: dict[str, str]
+    running: bool = False                 # between before_run and after_run: the model may be working
+    during: list[str] = dataclasses.field(default_factory=list)     # changed while a run was open
+    between: list[str] = dataclasses.field(default_factory=list)    # changed while none was
+
+    @property
+    def changed(self) -> list[str]:
+        return sorted({*self.during, *self.between})
+
+    def seen(self, current: dict[str, str], running: bool) -> "Watch":
+        """The record after looking at the source again: what differs from the last look is filed
+        under the kind of time that has passed since, and `running` says what starts now."""
+        new = differences(self.files, current)
+        return Watch(current, running,
+                     sorted({*self.during, *new}) if self.running else self.during,
+                     self.between if self.running else sorted({*self.between, *new}))
+
+
+def read_watch(work: Path) -> Watch | None:
+    """None when there is no usable record: the check then fails."""
+    try:
+        d = json.loads(snapshot_file(work).read_text())
+    except (OSError, ValueError):
+        return None
+    if not isinstance(d, dict):
+        return None
+    if isinstance(d.get("files"), dict):
+        try:
+            return Watch(d["files"], bool(d["running"]), list(d["during"]), list(d["between"]))
+        except (KeyError, TypeError):
+            return None
+    return Watch(d)             # written by an earlier version: the hashes alone
+
+
+def write_watch(work: Path, watch: Watch) -> None:
+    snapshot_file(work).write_text(json.dumps(dataclasses.asdict(watch), ensure_ascii=False, sort_keys=True))
 
 
 def sections(text: str) -> dict[str, list[str]]:
@@ -212,8 +276,29 @@ class Memory(TaskHandler):
                                         stale_days=days, tool=tool)
         (Path(work) / factcheck.REPORT_FILE).write_text(factcheck.report(claims, days), encoding="utf-8")
         factcheck_file(work).write_text(json.dumps(factcheck.to_json(claims), ensure_ascii=False))
-        snapshot_file(work).write_text(json.dumps(snapshot(p), ensure_ascii=False, sort_keys=True))
+        # a new fact check: what changed between the runs so far is in it. What changed DURING a run
+        # stays on the record (pi can be started with the full prompt again in the same working copy)
+        current, old = snapshot(p), read_watch(work)
+        write_watch(work, Watch(current, during=old.seen(current, False).during if old else []))
         return claims
+
+    def _look(self, c: Task, work: Path, running: bool) -> None:
+        """Bring the record up to date at the start or the end of a run of pi. Without a record there
+        is nothing to update (the check will fail for that); a source that cannot be read leaves the
+        record as it is, so that whatever changed is still filed by the next look."""
+        watch = read_watch(work)
+        if watch is None:
+            return
+        try:
+            write_watch(work, watch.seen(snapshot(_path(c).resolve()), running))
+        except OSError:
+            pass
+
+    def before_run(self, c: Task, work: Path) -> None:
+        self._look(c, work, running=True)
+
+    def after_run(self, c: Task, work: Path) -> None:
+        self._look(c, work, running=False)
 
     def prompt(self, c: Task, work: Path, output_language: str = "English") -> str:
         p = _path(c).resolve()
@@ -280,15 +365,17 @@ It is only a proposal: do not apply anything.
         if not f.is_file():
             return False, f"the file {OUTPUT_FILE} was not created"
         source = _path(c).resolve()
-        fi = snapshot_file(work)
-        if not fi.is_file():
+        watch = read_watch(work)
+        if watch is None:
             return False, "the snapshot of the notes taken before the work is missing: cannot tell whether they were touched"
         try:
-            changed = differences(json.loads(fi.read_text()), snapshot(source))
+            watch = watch.seen(snapshot(source), watch.running)
         except OSError as e:
             return False, f"the notes can no longer be read: {e}"
-        if changed:
-            return False, "the notes were modified: " + ", ".join(changed[:5])
+        if watch.during and sandbox.can_write(workcopy.profile, source):
+            return False, ("the notes were modified: " + ", ".join(watch.during[:5])
+                           + " (while the model was working, in a folder the sandbox lets it write)")
+        changed = watch.changed
         try:
             claims = factcheck.from_json(json.loads(factcheck_file(work).read_text()))
         except (OSError, ValueError, TypeError):
@@ -299,7 +386,9 @@ It is only a proposal: do not apply anything.
         if missing:
             return False, "missing sections: " + ", ".join(f"'## {s}'" for s in missing)
         existing = set(notes(source))
-        known = existing | {Path(n).name for n in existing}
+        # a note the user renamed or removed meanwhile is one the model may rightly name
+        named = existing | {n for n in changed if n.lower().endswith(".md")}
+        known = named | {Path(n).name for n in named}
         quoted = {t for cl in claims for t in (cl.text, Path(cl.text).name, cl.text.strip("[]"))}
         invented = sorted(n for n in set(MD_NAME.findall(text)) - {OUTPUT_FILE, factcheck.REPORT_FILE}
                           if n not in known and n not in quoted and _flat(n) not in quoted)
@@ -323,8 +412,13 @@ It is only a proposal: do not apply anything.
             return False, (f"'## {FACT_SECTION}' must say 'Checked: {n['checked']}' and 'Failed: {n['failed']}' as in "
                            f"{factcheck.REPORT_FILE}; found checked={checked}, failed={n_failed}")
         counts = ", ".join(f"{len(by_section[s])} {s.lower()}" for s in SECTIONS)
+        notes_state = "notes untouched."
+        if changed:
+            more = f" and {len(changed) - 5} more" if len(changed) > 5 else ""
+            notes_state = (f"the notes changed meanwhile, not by the model ({', '.join(changed[:5])}{more}): "
+                           f"the proposal may describe an older version of them.")
         return True, (f"Memory proposal with {total} items ({counts}); fact check: {n['checked']} claims checked, "
-                      f"{n['failed']} failed, all reported; notes untouched.")
+                      f"{n['failed']} failed, all reported; {notes_state}")
 
 
 register(Memory())

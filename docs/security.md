@@ -31,7 +31,9 @@ Every task runs in its own working copy under `work_dir`:
 
 Report-only types (`memory`, `cleanup`) additionally prove with a before/after snapshot that the
 folder they inspected did not change. For a `memory` task on a single file, the snapshot is that
-file.
+file. The `memory` snapshot is renewed around every run of pi, so that your own edits between two
+runs of a resumed task are not held against the model; a change during a run fails the check
+wherever the sandbox profile would have let pi write.
 
 The facts a check relies on never sit where the model can write. The `memory` fact check is given
 to the model as `FACTCHECK.md` inside the working copy, but the check compares the proposal with

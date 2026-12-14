@@ -39,6 +39,62 @@ def descendants(pid: int) -> list[int]:
     return found
 
 
+def tool_processes(pid: int, table: str | None = None) -> tuple[list[int], list[int]]:
+    """(process groups, pids) of the tools a pi with this pid is running, for kill_tools. `table` is
+    the output of `ps -axo pid=,ppid=,pgid=` (read here when None).
+
+    The pids are the descendants of `pid`, never `pid` itself. The groups are the ones LED by a
+    descendant: pi starts each shell command as the leader of a new group, so signalling the group
+    also reaches what the command left behind after its parent exited (no longer a descendant).
+    The group of `pid` itself is never returned, and neither is anything that does not descend from
+    it: the model server and the user's processes cannot be named by this function."""
+    if table is None:
+        table = subprocess.run(["ps", "-axo", "pid=,ppid=,pgid="], capture_output=True, text=True).stdout
+    children: dict[int, list[int]] = {}
+    group_of: dict[int, int] = {}
+    for line in table.splitlines():
+        try:
+            p, pp, pg = map(int, line.split())
+        except ValueError:
+            continue
+        children.setdefault(pp, []).append(p)
+        group_of[p] = pg
+    found, to_visit = [], [pid]
+    while to_visit:
+        for f in children.get(to_visit.pop(), []):
+            if f != pid and f not in found:
+                found.append(f)
+                to_visit.append(f)
+    own = {pid, group_of.get(pid, pid)}
+    groups = sorted(f for f in found if group_of.get(f) == f and f not in own)
+    return groups, found
+
+
+def kill_tools(pid: int, kill=os.kill, killpg=os.killpg, read=tool_processes) -> int:
+    """Kill what the tools of the pi with this pid are running, and leave pi alive: its tool call
+    then returns as failed and the model goes on. Returns how many processes were there to kill
+    (0 = the tool runs inside pi, there was nothing to signal). Whatever pi's tools run at that
+    moment is killed: from outside, a process cannot be told to belong to one call or another, and
+    pi may run the calls of one message at the same time. A sibling command then fails with it.
+
+    SIGSTOP comes first, as in pi's own kill: on macOS a shell woken by the death of its child
+    would start the next command of `a; b` before the signal reaches it. SIGKILL also ends
+    stopped processes."""
+    groups, pids = read(pid)
+    for sig in (signal.SIGSTOP, signal.SIGKILL):
+        for g in groups:
+            try:
+                killpg(g, sig)
+            except (ProcessLookupError, PermissionError):
+                pass
+        for x in pids:
+            try:
+                kill(x, sig)
+            except (ProcessLookupError, PermissionError):
+                pass
+    return len(pids)
+
+
 def _signal_all(pgid: int, others: list[int], sig: int) -> None:
     try:
         os.killpg(pgid, sig)

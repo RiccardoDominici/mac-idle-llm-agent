@@ -18,6 +18,19 @@ RULES = """Mandatory rules:
 - When you have finished, reply with a single line saying what you did."""
 
 
+def tool_rules(minutes: float) -> str:
+    """What every prompt says about long commands, appended by the executor (execution/run_task.py):
+    the limit of cfg.tool_call_max_min, which the model cannot know otherwise, and the commands that
+    made it necessary. `minutes` <= 0: there is no limit, the advice stays."""
+    killed = (f"- A command that runs for more than {minutes:g} minutes is killed (exit code 137) and its output "
+              f"is lost. Give a command that may take long a timeout of its own, and narrow it down.\n"
+              if minutes > 0 else "")
+    return ("\nLong commands:\n" + killed +
+            "- Never search or list the whole home folder or the whole disk (no `find ~`, `find /`, `ls -R ~`, "
+            "`grep -r` over them): such a command can take hours or never return. Look only inside the "
+            "folders this task names.\n")
+
+
 class TaskHandler:
     type: TaskType
     on_code: bool = False              # True → git worktree on a new branch
@@ -36,6 +49,15 @@ class TaskHandler:
     def populate(self, c: Task, cfg, workcopy: WorkCopy) -> None:
         """Fill a newly prepared working copy before the model sees it (once per working copy: never on
         a resume, nor when an attempt continues in the copy of the previous one). Raises WorkCopyError if the task cannot run. Default: nothing."""
+
+    def before_run(self, c: Task, work: Path) -> None:
+        """Called right before EVERY run of pi for this task: the first one, a resume, a continuation.
+        Not called when only the check is left to run. Default: nothing."""
+
+    def after_run(self, c: Task, work: Path) -> None:
+        """Called right after every run of pi, however it ended (finished, stopped, killed, an error
+        in the executor). Together with `before_run` it brackets the only time the model works.
+        Default: nothing."""
 
     def environment(self, work: Path) -> dict[str, str]:
         """Extra variables for pi's (otherwise clean) environment, at every run of pi. Default: none."""
