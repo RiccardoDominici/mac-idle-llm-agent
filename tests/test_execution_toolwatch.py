@@ -101,7 +101,8 @@ class TestToolWatch(unittest.TestCase):
         self.assertEqual(describe(None), "null")
 
 
-#  pid ppid pgid: 10 = the agent, 100 = pi (leader of its group), 50 = the model server
+#  pid ppid pgid: 10 = the agent, 100 = what the agent started (leader of its group), 110 = pi itself
+#  behind a launcher, or a helper of pi; 200 = a shell command of the model; 50 = the model server
 TABLE = """
    10     1    10
    50    10    50
@@ -119,7 +120,7 @@ garbage line
 class TestToolProcesses(unittest.TestCase):
     def test_only_what_descends_from_pi(self):
         groups, pids = processes.tool_processes(100, TABLE)
-        self.assertEqual(sorted(pids), [110, 200, 201, 202])      # 110: a helper in pi's own group
+        self.assertEqual(sorted(pids), [200, 201, 202])           # 110 is in pi's own group: it may be pi
         self.assertEqual(groups, [200, 202])                      # 300 left its parent but not group 200
 
     def test_nothing_running(self):
@@ -131,8 +132,8 @@ class TestToolProcesses(unittest.TestCase):
         n = processes.kill_tools(100, kill=lambda pid, sig: sent.append(("pid", pid, sig)),
                                  killpg=lambda pg, sig: sent.append(("group", pg, sig)),
                                  read=lambda pid: processes.tool_processes(pid, TABLE))
-        self.assertEqual(n, 4)
-        self.assertEqual({target for _, target, _ in sent}, {110, 200, 201, 202})
+        self.assertEqual(n, 3)
+        self.assertEqual({target for _, target, _ in sent}, {200, 201, 202})
         self.assertNotIn(("group", 100, signal.SIGKILL), sent)
         signals = [sig for _, _, sig in sent]
         half = len(signals) // 2

@@ -43,11 +43,12 @@ def tool_processes(pid: int, table: str | None = None) -> tuple[list[int], list[
     """(process groups, pids) of the tools a pi with this pid is running, for kill_tools. `table` is
     the output of `ps -axo pid=,ppid=,pgid=` (read here when None).
 
-    The pids are the descendants of `pid`, never `pid` itself. The groups are the ones LED by a
-    descendant: pi starts each shell command as the leader of a new group, so signalling the group
-    also reaches what the command left behind after its parent exited (no longer a descendant).
-    The group of `pid` itself is never returned, and neither is anything that does not descend from
-    it: the model server and the user's processes cannot be named by this function."""
+    pi starts each shell command as the leader of a NEW process group. So the pids are the
+    descendants of `pid` that are outside its process group: what stayed in the group may be pi
+    itself (a launcher that starts pi as a child instead of becoming it) and is never named. The
+    groups are the ones led by one of those pids: signalling the group also reaches what a command
+    left behind after its parent exited (no longer a descendant). Nothing that does not descend
+    from `pid` is returned: the model server and the user's processes cannot be named here."""
     if table is None:
         table = subprocess.run(["ps", "-axo", "pid=,ppid=,pgid="], capture_output=True, text=True).stdout
     children: dict[int, list[int]] = {}
@@ -65,15 +66,15 @@ def tool_processes(pid: int, table: str | None = None) -> tuple[list[int], list[
             if f != pid and f not in found:
                 found.append(f)
                 to_visit.append(f)
-    own = {pid, group_of.get(pid, pid)}
-    groups = sorted(f for f in found if group_of.get(f) == f and f not in own)
-    return groups, found
+    own = group_of.get(pid, pid)
+    tools = [f for f in found if group_of.get(f, own) != own]
+    return sorted(f for f in tools if group_of[f] == f), tools
 
 
 def kill_tools(pid: int, kill=os.kill, killpg=os.killpg, read=tool_processes) -> int:
     """Kill what the tools of the pi with this pid are running, and leave pi alive: its tool call
     then returns as failed and the model goes on. Returns how many processes were there to kill
-    (0 = the tool runs inside pi, there was nothing to signal). Whatever pi's tools run at that
+    (0 = the tool runs inside pi or in its process group: there was nothing safe to signal). Whatever pi's tools run at that
     moment is killed: from outside, a process cannot be told to belong to one call or another, and
     pi may run the calls of one message at the same time. A sibling command then fails with it.
 
