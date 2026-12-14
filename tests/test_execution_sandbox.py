@@ -82,6 +82,69 @@ class TestSandbox(Base):
         rc, out = self.run_sb("/bin/sh", "-c", "echo x > inside.txt && cat inside.txt")
         self.assertEqual((rc, out.strip()), (0, "x"))
 
+    def notes_inside_a_hidden_folder(self):
+        """A made-up ~/.claude: credentials, a project with its memory notes, and a profile that hides it all."""
+        hidden = self.home / ".claude"
+        notes = hidden / "projects" / "p" / "memory"
+        notes.mkdir(parents=True)
+        (hidden / "credentials.json").write_text("TOKEN")
+        (hidden / "projects" / "p" / "session.jsonl").write_text("A CONVERSATION")
+        (notes / "MEMORY.md").write_text("THE INDEX")
+        (notes / "sub").mkdir()
+        (notes / "sub" / "note.md").write_text("A NOTE")
+        (notes / ".env").write_text("KEY=1")
+        return hidden, notes
+
+    def test_the_source_of_a_task_is_readable_inside_a_hidden_folder_and_nothing_else_is(self):
+        hidden, notes = self.notes_inside_a_hidden_folder()
+        self.profile = sandbox.write_profile(self.tmp / "p3.sb", [self.work], extra_denied=[hidden])
+        self.assertNotIn("(allow file-read*", self.profile.read_text())
+        self.assertNotEqual(self.run_sb("/bin/cat", str(notes / "MEMORY.md"))[0], 0)      # as it was: hidden
+        self.profile = sandbox.write_profile(self.tmp / "p3.sb", [self.work],
+                                             extra_denied=[hidden, self.secret.parent], readable=[notes])
+        self.assertEqual(self.run_sb("/bin/cat", str(notes / "MEMORY.md")), (0, "THE INDEX"))
+        self.assertEqual(self.run_sb("/bin/cat", str(notes / "sub" / "note.md")), (0, "A NOTE"))
+        rc, out = self.run_sb("/bin/ls", str(notes))
+        self.assertEqual((rc, out.split()), (0, ["MEMORY.md", "sub"]))
+        for secret in (hidden / "credentials.json", hidden / "projects" / "p" / "session.jsonl", notes / ".env",
+                       self.secret):
+            rc, out = self.run_sb("/bin/cat", str(secret))
+            self.assertNotEqual(rc, 0, secret)
+            self.assertIn("Operation not permitted", out)
+        for folder in (hidden, hidden / "projects", hidden / "projects" / "p"):
+            self.assertNotEqual(self.run_sb("/bin/ls", str(folder))[0], 0, folder)
+        rc, out = self.run_sb("/bin/sh", "-c", f"echo x >> '{notes / 'MEMORY.md'}'")       # readable, not writable
+        self.assertNotEqual(rc, 0)
+        self.assertEqual((notes / "MEMORY.md").read_text(), "THE INDEX")
+        self.run_sb("/bin/sh", "-c", f"echo x > '{notes / 'new.md'}'; rm '{notes / 'sub' / 'note.md'}'")
+        self.assertEqual(sorted(p.name for p in notes.iterdir()), [".env", "MEMORY.md", "sub"])
+        self.assertTrue((notes / "sub" / "note.md").exists())
+
+    def test_a_single_file_source_opens_that_file_only(self):
+        hidden, notes = self.notes_inside_a_hidden_folder()
+        self.profile = sandbox.write_profile(self.tmp / "p4.sb", [self.work], extra_denied=[hidden],
+                                             readable=[notes / "MEMORY.md"])
+        self.assertIn(f'(literal "{notes / "MEMORY.md"}")', self.profile.read_text())
+        self.assertEqual(self.run_sb("/bin/cat", str(notes / "MEMORY.md")), (0, "THE INDEX"))
+        self.assertNotEqual(self.run_sb("/bin/cat", str(notes / "sub" / "note.md"))[0], 0)
+        self.assertNotEqual(self.run_sb("/bin/cat", str(hidden / "credentials.json"))[0], 0)
+
+    def test_a_source_that_is_or_contains_a_secret_is_refused(self):
+        hidden, notes = self.notes_inside_a_hidden_folder()
+        denied = [hidden, self.secret.parent]
+        self.assertEqual(sandbox.read_exception_problem(notes, denied), "")
+        self.assertEqual(sandbox.read_exception_problem(self.home / "public.txt", denied), "")
+        for bad in (hidden, self.home, self.home.parent, self.secret.parent, notes / ".env"):
+            self.assertTrue(sandbox.read_exception_problem(bad, denied), bad)
+            with self.assertRaises(ValueError):
+                sandbox.profile_text([self.work], extra_denied=denied, readable=[bad])
+        for real in (Path.home(), Path.home() / ".claude", Path.home() / ".ssh", Path("/")):
+            with self.assertRaises(ValueError):                    # the real secrets, always in the profile
+                sandbox.profile_text([self.work], readable=[real])
+        link = self.home / "innocent-name"
+        link.symlink_to(hidden, target_is_directory=True)          # a link does not launder a secret
+        self.assertTrue(sandbox.read_exception_problem(link, denied))
+
     def test_the_profile_says_what_it_lets_write(self):
         """can_write must agree with what the real sandbox does (the test above)."""
         roots = sandbox.writable_roots(self.profile)

@@ -375,6 +375,12 @@ what can be verified on this Mac:
 | command | a command line in backticks: `tool --flag`, `tool subcommand`, `$ tool` | is the tool on the `PATH` or in a usual install folder (`/opt/homebrew/bin`, `/usr/local/bin`, `~/.local/bin`, …)? |
 | age | the file's modification time; the newest `YYYY-MM-DD` date written in the note | older than `memory_stale_days` (default 90)? |
 
+The model reads the notes in place. When they are inside a folder the sandbox hides (such as
+`~/.claude/projects/<project>/memory`), the task's sandbox profile lets it read that source and
+only that, never write it ([security.md](security.md#reading)). A source that is itself a hidden
+path or contains one (`~/.claude`, your home folder) is refused: the task fails at once with
+`Cannot run: … which the model must not read`.
+
 Each claim gets a result: `ok`, `failed` or `unverifiable`. The results are written to `FACTCHECK.md`
 in the working copy, which the model is told to read and explain. Age is information only — an old
 note is not a wrong note — and is not counted among the checked claims.

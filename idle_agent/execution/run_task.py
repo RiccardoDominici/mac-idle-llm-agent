@@ -139,10 +139,15 @@ def run_task(c: Task, cfg: Config, should_stop: Callable[[], bool] = lambda: Fal
         rec.interruptions += 1
         journal.write("resume", task=c.id, phase=rec.phase, seconds_already_spent=round(rec.seconds),
                       interruptions=rec.interruptions, work=str(workcopy.work), session=rec.session)
-    workcopy.profile = sandbox.write_profile(
-        workcopy.root / f"{workcopy.work.name}.sb",
-        [workcopy.work, pi.agent_dir(cfg), pi.sessions_dir(cfg, c.id)],
-        extra_denied=[cfg.notion.token_file.parent, cfg.notion.token_file], model_port=cfg.model.port)
+    try:
+        workcopy.profile = sandbox.write_profile(
+            workcopy.root / f"{workcopy.work.name}.sb",
+            [workcopy.work, pi.agent_dir(cfg), pi.sessions_dir(cfg, c.id)],
+            extra_denied=[cfg.notion.token_file.parent, cfg.notion.token_file], model_port=cfg.model.port,
+            readable=handler.readable(c))
+    except ValueError as e:       # the task is about a path the model must not read: never opened, the task fails
+        _forget(cfg, c.id)
+        return _close(c, State.FAILED, f"Cannot run: {e}.")
     # no limit by default: a task may take the whole night; loops, slowness, the user and memory still stop it
     limit = cfg.task_limit_min * 60 if cfg.task_limit_min > 0 else math.inf
     if handler.loop_total:

@@ -50,6 +50,12 @@ class TaskHandler:
         """Fill a newly prepared working copy before the model sees it (once per working copy: never on
         a resume, nor when an attempt continues in the copy of the previous one). Raises WorkCopyError if the task cannot run. Default: nothing."""
 
+    def readable(self, c: Task) -> list[Path]:
+        """What the task is ABOUT, to be readable by the model even inside a folder the sandbox hides
+        (execution/sandbox.py: read only, that path only). The task fails at once if one of these is
+        a hidden path itself or contains one. Default: nothing."""
+        return []
+
     def before_run(self, c: Task, work: Path) -> None:
         """Called right before EVERY run of pi for this task: the first one, a resume, a continuation.
         Not called when only the check is left to run. Default: nothing."""

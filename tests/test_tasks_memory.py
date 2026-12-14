@@ -399,6 +399,31 @@ class TestMemoryRun(MemoryBase):
         self.assertEqual(c.state, State.QUEUED)
         self.assertIn("were modified: old.md", c.outcome)
 
+    def test_the_profile_opens_the_notes_for_reading(self):
+        """Real notes sit in a folder the sandbox hides (here: next to the made-up Notion token)."""
+        hidden = self.cfg.notion.token_file.parent
+        notes = hidden / "memory"
+        hidden.mkdir(parents=True)
+        self.notes_dir.rename(notes)
+        self.c.folder = str(notes)
+        self.fake("ok", {OUTPUT_FILE: PROPOSAL})
+        c = run_task(self.c, self.cfg, pi_cmd=FAKE_PI)
+        self.assertEqual(c.state, State.NEEDS_REVIEW, c.outcome)
+        profile = (self.cfg.work_dir / c.id / "work.sb").read_text()
+        self.assertIn(f'(allow file-read*\n  (subpath "{notes}"))', profile)
+        self.assertLess(profile.index(f'(subpath "{hidden}")'), profile.index("(allow file-read*"))   # last match wins
+
+    def test_a_source_that_contains_a_secret_is_never_opened(self):
+        self.cfg.notion.token_file.parent.mkdir(parents=True)
+        (self.tmp / "MEMORY.md").write_text("notes in a folder that also holds the token folder\n")
+        self.c.folder = str(self.tmp)
+        self.fake("ok", {OUTPUT_FILE: PROPOSAL})
+        c = run_task(self.c, self.cfg, pi_cmd=FAKE_PI)
+        self.assertEqual((c.state, c.attempts), (State.FAILED, 0), c.outcome)
+        self.assertIn("Cannot run", c.outcome)
+        self.assertIn("which the model must not read", c.outcome)
+        self.assertEqual(self.events("tool_call"), [])              # pi never ran
+
     def test_the_user_edits_a_note_while_the_task_waits_to_resume(self):
         """The night that led to this: prepared, interrupted, a note edited by its owner, resumed."""
         pidfile = self.tmp / "pid"

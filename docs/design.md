@@ -188,6 +188,10 @@ short of memory.
   folders; reading secrets is denied (SSH and cloud keys, keychains, shell startup files, `.env`
   files, the Notion token, browser and mail data, and more — see [security.md](security.md)). All
   localhost ports except the model's are blocked, and so is the Docker socket.
+  One exception to the read denials: a `memory` task may read its own source (the folder of notes
+  or the single file), which is often inside a hidden folder such as `~/.claude`; without it the
+  model wrote proposals about notes it could not open. Only that path, reading only, `.env` files
+  still denied; a source that is a hidden path or contains one makes the task fail unopened.
 - **The network is allowed** (web research, documentation), with these mitigations: no keys in the
   environment of pi; text from the web is declared untrusted in every prompt; no task type involves
   sending data anywhere.

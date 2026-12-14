@@ -252,6 +252,12 @@ The task failed before the model was asked anything. The message says what is mi
 does not exist; the folder is not a git repository or has no commits (`tests` and `docs` need one);
 the repository has a merge or rebase in progress; the instructions do not say which module.
 
+### "Cannot run: … which the model must not read"
+
+A `memory` task was pointed at a path the sandbox hides, or at a folder that contains one
+(`~/.claude`, `~/.config`, your home folder). The agent opens for reading only the folder of notes
+itself: give that folder (`~/.claude/projects/<project>/memory`), not one above it.
+
 ### "Task type '…' is no longer supported"
 
 The task names a type this version of the agent does not have: one that was removed after the task

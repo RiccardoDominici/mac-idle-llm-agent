@@ -98,6 +98,24 @@ with the highest precedence, for:
 | Application data | `~/Library/Application Support`, `~/Library/Cookies`, `~/Library/Mail`, `~/Library/Messages`, `~/Library/Containers`, `~/Library/Group Containers`, `~/Library/Safari` |
 | Any `.env` file | every path ending in `/.env` or `/.env.<something>`, anywhere on disk |
 
+**One exception: the notes a `memory` task is about.** Memory notes often live inside a hidden
+folder (a Claude Code memory folder is `~/.claude/projects/<project>/memory`), and a model that
+cannot open them can only guess. So the profile of a `memory` task, and of no other task, ends its
+read denials with one allowance: the source of that task — the folder of notes, or the single
+Markdown file — may be read. Nothing more:
+
+- only that path: the rest of `~/.claude` (settings, credentials, conversations, the other
+  projects) and every other row of the table stay denied;
+- reading only: the source is as unwritable as everything outside the working copy;
+- `.env` files stay denied inside it too;
+- a source that **is** a denied path or **contains** one (`~/.claude`, `~/.config`, your home
+  folder, a folder holding the Notion token) is refused: the task fails with
+  `Cannot run: … which the model must not read` and nothing is opened. Symbolic links are resolved
+  first.
+
+You decide what a memory task is about (`--folder`, `proactive_memory_dirs`): point it at folders of
+notes, not at folders that also hold secrets under other names.
+
 Everything else in your home folder **is readable**: documents, other projects, downloads. If you
 keep secrets elsewhere (a `secrets.yaml` in a project, a password export in `~/Documents`), the
 sandbox does not know about them.

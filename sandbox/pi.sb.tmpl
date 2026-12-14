@@ -13,6 +13,10 @@
 (deny file-read*
 @@SECRETS@@
   (regex #"/\.env(\.[^/]*)?$"))
+; The one exception, empty for most tasks: the folder (or file) a task is ABOUT, when it lies inside a
+; denied path (memory notes under ~/.claude). Read only, that path only, and never a .env inside it.
+; sandbox.py refuses a path that is a secret itself or contains one.
+@@READABLE@@
 ; Local services: only the model server (the port of model.server_url) is reachable. Everything else on this Mac is off
 ; limits — other local services may accept control commands, and Docker's socket controls containers.
 ; Order matters here too: the unix-socket rules come first. Placed after the model-port allowance, the

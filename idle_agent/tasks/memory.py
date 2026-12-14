@@ -268,6 +268,11 @@ class Memory(TaskHandler):
             return f"there are no Markdown notes in {c.folder}: nothing to consolidate"
         return ""
 
+    def readable(self, c: Task) -> list[Path]:
+        """The notes are often under a folder the sandbox hides (a Claude Code memory dir is inside
+        ~/.claude): without this the model would write its proposal without having read one note."""
+        return [_path(c).resolve()]
+
     def prepare(self, c: Task, work: Path, now=None, tool=factcheck.find_tool) -> list[factcheck.Claim]:
         """Fact check first (it reads the notes), snapshot last. Returns the claims."""
         p = _path(c).resolve()
