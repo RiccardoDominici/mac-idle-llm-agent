@@ -471,6 +471,8 @@
 "config.swap_max_mb.label" = "Swap-Grenze (MB)";
 "config.task_limit_min.doc" = "Minuten Modellzeit, nach denen eine Aufgabe gestoppt wird. 0 = kein Limit: Eine Aufgabe darf die ganze Nacht dauern.";
 "config.task_limit_min.label" = "Zeitlimit pro Aufgabe (Min.)";
+"config.tool_call_max_min.doc" = "Ein einzelner Befehl des Modells, der länger als so viele Minuten läuft, wird abgebrochen; die Aufgabe läuft weiter. 0 = kein Limit.";
+"config.tool_call_max_min.label" = "Zeitlimit pro Befehl (min)";
 "config.work_dir.doc" = "Hier werden die Arbeitskopien angelegt. Ergebnisse von Aufgaben ohne Code bleiben hier; der Agent löscht hier nie etwas.";
 "config.work_dir.label" = "Arbeitsordner";
 "section.Freezing" = "Einfrieren";

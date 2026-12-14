@@ -471,6 +471,8 @@
 "config.swap_max_mb.label" = "Límite de swap (MB)";
 "config.task_limit_min.doc" = "Minutos de tiempo de modelo tras los cuales se detiene una tarea. 0 = sin límite: una tarea puede ocupar toda la noche.";
 "config.task_limit_min.label" = "Límite de tiempo por tarea (min)";
+"config.tool_call_max_min.doc" = "Un solo comando del modelo que dure más de estos minutos se interrumpe; la tarea continúa. 0 = sin límite.";
+"config.tool_call_max_min.label" = "Límite de tiempo por comando (min)";
 "config.work_dir.doc" = "Donde se crean las copias de trabajo. Los resultados de las tareas que no son de código se quedan aquí; el agente nunca borra nada de esta carpeta.";
 "config.work_dir.label" = "Carpeta de trabajo";
 "section.Freezing" = "Congelación";
