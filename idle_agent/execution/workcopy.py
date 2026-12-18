@@ -59,7 +59,7 @@ def git_root(folder: str) -> Path | None:
 class WorkCopy:
     id: str
     root: Path                    # cfg.work_dir/<id>
-    work: Path                      # where pi runs
+    work: Path                      # where the harness runs
     git: bool = False
     repo: Path | None = None        # original repository (never written, except its .git metadata)
     gitdir: Path | None = None      # <repo>/.git/worktrees/<name>
@@ -93,7 +93,7 @@ class WorkCopy:
 
     def commit(self, file: list[str], message: str) -> str:
         """Commit the given files on the task branch (only the executor does this, after the check:
-        pi cannot, the repository's .git is read-only in the sandbox). Returns the commit id."""
+        the harness cannot, the repository's .git is read-only in the sandbox). Returns the commit id."""
         self._g("add", "--", *file)
         self._g(*AUTHOR, "commit", "--no-verify", "-m", message, "--", *file)
         return self._g("rev-parse", "HEAD").stdout.strip()

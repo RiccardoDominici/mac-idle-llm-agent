@@ -1,0 +1,5 @@
+# The harness, in an environment of its own (Python 3.12 or newer): see idle_agent/execution/harness.py.
+# Exact versions: openhands_runner.py relies on details of this release. After changing them run
+# tests/test_openhands_runner.py, which drives the real SDK against a fake model.
+openhands-sdk==1.73.1
+openhands-tools==1.73.1

@@ -2,16 +2,16 @@
 
 An attempt is everything between "copy prepared" and "check done". Its record is written as soon as
 the working copy exists, so that also a crash or a reboot (not only "the user came back") resumes
-the same attempt: same working copy with the files already written, same pi session (pi gets
+the same attempt: same working copy with the files already written, same session of the harness (the harness gets
 `--session-id` and replays the conversation, compacted if needed), time limit reduced by the time
 already spent. The record is removed when the attempt is counted (check done) or the task cannot run.
 
-`phase`: "pi" while the model works, "check" once pi ended but the check has not run yet: then a
+`phase`: "work" while the model works, "check" once the harness ended but the check has not run yet: then a
 resume only runs the check.
 
 Continuation (types with `continue_after_failed_check`, i.e. generic): when a counted attempt fails
 its check and the task will be retried, the record is replaced by one for the NEXT attempt: same
-working copy, a new pi session, `previous_failure` = why the check failed, `pending` = True until
+working copy, a new session of the harness, `previous_failure` = why the check failed, `pending` = True until
 that attempt starts. So the retry builds on the files already written instead of a fresh copy.
 """
 from __future__ import annotations
@@ -28,12 +28,12 @@ from idle_agent.execution.workcopy import WorkCopy
 @dataclasses.dataclass
 class ResumeRecord:
     task: str
-    session: str                       # pi session id (UUID) of this attempt
+    session: str                       # the harness session id (UUID) of this attempt
     workcopy: dict                         # WorkCopy fields, paths as strings
-    phase: str = "pi"                    # "pi" | "check"
-    seconds: float = 0.0                # pi time already spent in this attempt
+    phase: str = "work"                  # "work" | "check"
+    seconds: float = 0.0                # the harness time already spent in this attempt
     interruptions: int = 0
-    pi_end: dict = dataclasses.field(default_factory=dict)   # pi outcome, when phase == "check"
+    harness_end: dict = dataclasses.field(default_factory=dict)   # the harness outcome, when phase == "check"
     previous_failure: str = ""         # non-empty: this attempt continues in the copy of a failed one (the reason)
     pending: bool = False              # a continuation that has not started yet (starting it is not an interruption)
 

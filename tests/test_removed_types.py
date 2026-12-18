@@ -76,13 +76,13 @@ class TestLocalQueue(Tmp):
 
 class TestRunTask(Tmp):
     def test_queued_task_fails_at_once_without_pi(self):
-        c = run_task(old_task(self.queue), self.cfg, pi_cmd=["/nonexistent/pi"])
+        c = run_task(old_task(self.queue), self.cfg, harness_cmd=["/nonexistent/harness"])
         self.assertEqual((c.state, c.attempts, c.outcome), (State.FAILED, 0, OUTCOME))
 
     def test_a_name_never_known_and_an_empty_one(self):
-        c = run_task(old_task(self.queue, type_="correction"), self.cfg, pi_cmd=["/nonexistent/pi"])
+        c = run_task(old_task(self.queue, type_="correction"), self.cfg, harness_cmd=["/nonexistent/harness"])
         self.assertEqual((c.state, c.outcome), (State.FAILED, "Task type 'correction' is no longer supported."))
-        c = run_task(old_task(self.queue, type_=""), self.cfg, pi_cmd=["/nonexistent/pi"])
+        c = run_task(old_task(self.queue, type_=""), self.cfg, harness_cmd=["/nonexistent/harness"])
         self.assertEqual((c.state, c.outcome), (State.FAILED, "The task has no type."))
 
 
@@ -95,7 +95,7 @@ class TestAgentLoop(Tmp):
 
         def run(c, cfg, should_stop):
             if handler_for(c.type) is None:
-                return run_task(c, cfg, should_stop, pi_cmd=["/nonexistent/pi"])     # the real executor
+                return run_task(c, cfg, should_stop, harness_cmd=["/nonexistent/harness"])     # the real executor
             ran.append(c.id)
             c.state = State.DONE
             return c
@@ -199,7 +199,7 @@ class TestNotion(unittest.TestCase):
         self.queue.sync()
         self.assertEqual(set(self.mirror.lines), {"n1", "n2"})
         cfg = Config(data_dir=Path(tempfile.mkdtemp()))
-        c = run_task(self.mirror.read("n1"), cfg, pi_cmd=["/nonexistent/pi"])
+        c = run_task(self.mirror.read("n1"), cfg, harness_cmd=["/nonexistent/harness"])
         self.queue.update(c)                                           # must not raise
         props = self.fake.pages["p1"]["properties"]
         self.assertEqual(props["State"], {"select": {"name": "Failed"}})

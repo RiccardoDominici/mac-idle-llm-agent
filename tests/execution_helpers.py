@@ -1,4 +1,4 @@
-"""Shared fixtures for tests/test_execution_*.py: temp config, fake pi, temp git repo."""
+"""Shared fixtures for tests/test_execution_*.py: temp config, fake harness, temp git repo."""
 import json
 import os
 import shutil
@@ -12,7 +12,7 @@ from unittest import mock
 from idle_agent.config import Config, ModelConfig, NotionConfig
 from idle_agent.model import Task, TaskType
 
-FAKE_PI = [sys.executable, str(Path(__file__).with_name("fake_pi.py"))]
+FAKE_HARNESS = [sys.executable, str(Path(__file__).with_name("fake_harness.py"))]
 HAS_SANDBOX = os.path.exists("/usr/bin/sandbox-exec")
 
 # A valid result of a cleanup task on the folder built by Base.make_cleanup_task. Cleanup is the
@@ -32,7 +32,7 @@ def git(repo, *args):
 
 
 class Base(unittest.TestCase):
-    """Temp dir under /private/var/folders (realpath), a Config pointing into it, and PI_FAKE env."""
+    """Temp dir under /private/var/folders (realpath), a Config pointing into it, and HARNESS_FAKE env."""
 
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="idle-agent-test-")).resolve()
@@ -44,7 +44,7 @@ class Base(unittest.TestCase):
                           notion=NotionConfig(token_file=self.tmp / "config-agent" / "notion_token"))
 
     def fake(self, mode="ok", write=None, **extra):
-        env = {"PI_FAKE": mode, "PI_FAKE_WRITE": json.dumps(write or {}), **extra}
+        env = {"HARNESS_FAKE": mode, "HARNESS_FAKE_WRITE": json.dumps(write or {}), **extra}
         p = mock.patch.dict(os.environ, env)
         p.start()
         self.addCleanup(p.stop)
@@ -54,7 +54,7 @@ class Base(unittest.TestCase):
         from idle_agent.execution import kv
         from tests.fake_llama import FakeLlama
         self.cfg.model.kv_resume, self.cfg.model.kv_save_interval_s = True, interval
-        self.cfg.model.kv_min_new_tokens = 0          # the fake pi's conversations are a few hundred tokens
+        self.cfg.model.kv_min_new_tokens = 0          # the fake harness's conversations are a few hundred tokens
         self.llama = FakeLlama(kv.directory(self.cfg), **llama)
         self.addCleanup(self.llama.close)
         self.cfg.model.server_url = self.llama.url

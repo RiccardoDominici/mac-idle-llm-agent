@@ -1,5 +1,5 @@
 """Types doc, research and cleanup: deterministic checks (pass and fail) and one run each through
-run_task with the fake pi. The network is never used: research.http_status is always mocked."""
+run_task with the fake harness. The network is never used: research.http_status is always mocked."""
 import json
 import os
 import time
@@ -14,7 +14,7 @@ from idle_agent.tasks.cleanup import inside, looks_like_path
 from idle_agent.execution.workcopy import prepare
 from idle_agent.execution.run_task import run_task
 from idle_agent.model import Task, State, TaskType
-from tests.execution_helpers import FAKE_PI, GOOD_CLEANUP, HAS_SANDBOX, Base, git
+from tests.execution_helpers import FAKE_HARNESS, GOOD_CLEANUP, HAS_SANDBOX, Base, git
 
 CALC = "def add(a, b):\n    return a + b\n\n\ndef double(a):\n    return 2 * a\n"
 CALC_DOC = ('"""Small calc functions."""\n# a new comment\ndef add(a, b):\n    """Add two numbers."""\n'
@@ -125,7 +125,7 @@ class TestDocs(Base):
     @unittest.skipUnless(HAS_SANDBOX, "sandbox-exec not available")
     def test_run_needs_review_with_commit(self):
         self.fake("ok", {"calc.py": CALC_DOC})
-        c = run_task(self.c, self.cfg, pi_cmd=FAKE_PI)
+        c = run_task(self.c, self.cfg, harness_cmd=FAKE_HARNESS)
         self.assertEqual((c.state, c.attempts), (State.NEEDS_REVIEW, 1), c.outcome)
         branch = c.result.split()[1]
         self.assertEqual(git(self.r, "show", "--name-only", "--format=", branch), "calc.py")
@@ -241,7 +241,7 @@ class TestResearch(Base):
     @unittest.skipUnless(HAS_SANDBOX, "sandbox-exec not available")
     def test_run_done(self):
         self.fake("ok", {"RESEARCH.md": GOOD_RESEARCH})
-        c = run_task(self.c, self.cfg, pi_cmd=FAKE_PI)
+        c = run_task(self.c, self.cfg, harness_cmd=FAKE_HARNESS)
         self.assertEqual((c.state, c.attempts), (State.DONE, 1), c.outcome)
         self.assertTrue(c.result.endswith("RESEARCH.md"))
 
@@ -425,7 +425,7 @@ class TestCleanup(Base):
         self.assertIn("1 created (empty/new.txt)", self.check()[1])
 
     def test_snapshot_from_file_and_missing(self):
-        """Another process (a restart between pi and the check) finds the snapshot on disk."""
+        """Another process (a restart between the harness and the check) finds the snapshot on disk."""
         f = self.w.parent / "work.snapshot.json"
         self.assertEqual(json.loads(f.read_text())["folder"], str(self.d))
         self.handler._state.clear()
@@ -448,12 +448,12 @@ class TestCleanup(Base):
     @unittest.skipUnless(HAS_SANDBOX, "sandbox-exec not available")
     def test_run_done_and_invented_path(self):
         self.fake("ok", {"CLEANUP.md": GOOD_CLEANUP})
-        c = run_task(Task("Cleanup", TaskType.CLEANUP, "", folder=str(self.d)), self.cfg, pi_cmd=FAKE_PI)
+        c = run_task(Task("Cleanup", TaskType.CLEANUP, "", folder=str(self.d)), self.cfg, harness_cmd=FAKE_HARNESS)
         self.assertEqual((c.state, c.attempts), (State.DONE, 1), c.outcome)
         self.assertTrue(Path(c.result).is_file())
         self.assertTrue((Path(c.result).parent / "INVENTORY.txt").is_file())
         self.fake("ok", {"CLEANUP.md": GOOD_CLEANUP.replace("old/copy.bak", "old/invented.bak")})
-        c = run_task(Task("Cleanup", TaskType.CLEANUP, "", folder=str(self.d)), self.cfg, pi_cmd=FAKE_PI)
+        c = run_task(Task("Cleanup", TaskType.CLEANUP, "", folder=str(self.d)), self.cfg, harness_cmd=FAKE_HARNESS)
         self.assertEqual(c.state, State.QUEUED)
         self.assertIn("old/invented.bak", c.outcome)
 

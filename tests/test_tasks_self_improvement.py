@@ -10,7 +10,7 @@ from idle_agent.journal import Journal
 from idle_agent.execution.workcopy import prepare
 from idle_agent.execution.run_task import run_task
 from idle_agent.model import Task, State, TaskType
-from tests.execution_helpers import FAKE_PI, HAS_SANDBOX, Base
+from tests.execution_helpers import FAKE_HARNESS, HAS_SANDBOX, Base
 
 NOW = dt.datetime(2026, 12, 9, 2, 0, tzinfo=dt.timezone.utc)
 
@@ -115,7 +115,7 @@ class TestCheck(SelfImprovementBase):
 
     def test_passes_with_tolerated_formats(self):
         english = f"**Type:** Research\nChange: ask for more words in the text\nWhy: {self.a.id} failed twice\n"
-        italian = f"**Tipo:** Research\nModifica: chiedere più parole nel testo\nPerche: fallito {self.a.id} due volte\n"
+        italian = f"**Tipo:** Research\nModifica: chiedere the harnessù parole nel testo\nPerche: fallito {self.a.id} due volte\n"
         for text in (english, italian):                 # the Italian labels are accepted too
             with self.subTest(text=text.splitlines()[0]):
                 ok, outcome = self.check(text)
@@ -166,7 +166,7 @@ class TestRunTask(SelfImprovementBase):
         a = self.put("Research A")
         self.fake("ok", {am.OUTPUT_FILE: sample_proposals(a.id)})
         c = run_task(Task("Self-improvement", TaskType.SELF_IMPROVEMENT, "", folder=str(self.input_file())),
-                           self.cfg, pi_cmd=FAKE_PI)
+                           self.cfg, harness_cmd=FAKE_HARNESS)
         self.assertEqual((c.state, c.attempts), (State.NEEDS_REVIEW, 1), c.outcome)
         self.assertEqual(c.result, str(self.cfg.work_dir / c.id / "work" / am.OUTPUT_FILE))
         self.assertTrue((self.cfg.work_dir / c.id / "work" / am.INPUT_FILE).is_file())
@@ -175,10 +175,10 @@ class TestRunTask(SelfImprovementBase):
         empty = self.tmp / "empty.md"
         empty.write_text(am.failures_text([]))
         c = run_task(Task("Self-improvement", TaskType.SELF_IMPROVEMENT, "", folder=str(empty)),
-                           self.cfg, pi_cmd=FAKE_PI)
+                           self.cfg, harness_cmd=FAKE_HARNESS)
         self.assertEqual((c.state, c.attempts), (State.FAILED, 0))
         self.assertIn("no failures", c.outcome)
-        self.assertFalse((self.cfg.data_dir / "journal" / "tasks" / c.id).exists())      # no pi log, no prompt
+        self.assertFalse((self.cfg.data_dir / "journal" / "tasks" / c.id).exists())      # no harness log, no prompt
 
 
 if __name__ == "__main__":

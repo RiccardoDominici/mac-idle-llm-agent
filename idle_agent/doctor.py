@@ -10,6 +10,7 @@ import os
 import shlex
 import shutil
 import socket
+import subprocess
 import sys
 import urllib.request
 from pathlib import Path
@@ -18,7 +19,7 @@ from urllib.parse import urlsplit
 
 from idle_agent import launchd
 from idle_agent.config import APP_BUNDLE, LAUNCHD_LABELS, Config, default_config_file
-from idle_agent.execution import kv
+from idle_agent.execution import harness, kv
 from idle_agent.execution.sandbox import SANDBOX_EXEC
 from idle_agent.queue.notion import (NotionClient, NotionError, NotionMapping, load_token, missing_properties,
                                      schema_problems, text_from_rich)
@@ -45,6 +46,16 @@ def _port_open(host: str, port: int) -> bool:
         return False
 
 
+def _sdk_version(python: str) -> str:
+    """Version of openhands-sdk in that environment, "" when it is not there. Reads the package's metadata
+    without importing it (the import takes seconds)."""
+    code = "from importlib.metadata import version as v; v('openhands-tools'); print(v('openhands-sdk'))"
+    try:
+        return subprocess.run([python, "-I", "-c", code], capture_output=True, text=True, timeout=30).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
 def _healthy(url: str) -> bool:
     try:
         with urllib.request.urlopen(url.rstrip("/") + "/health", timeout=5) as r:
@@ -60,11 +71,12 @@ class Probes:
     exists: Callable[[Path], bool] = lambda p: Path(p).exists()
     port_open: Callable[[str, int], bool] = _port_open
     healthy: Callable[[str], bool] = _healthy
+    sdk_version: Callable[[str], str] = _sdk_version
     launchd_loaded: Callable[[str], bool] = launchd.loaded
     home: Path = dataclasses.field(default_factory=Path.home)
     config_file: Path = dataclasses.field(default_factory=default_config_file)
     notion_transport: Callable | None = None        # None = the real HTTP transport
-    pi_cmd: str = dataclasses.field(default_factory=lambda: os.environ.get("IDLE_AGENT_PI_CMD", ""))
+    harness_cmd: str = dataclasses.field(default_factory=lambda: os.environ.get("IDLE_AGENT_HARNESS_CMD", ""))
 
 
 def _config(cfg: Config, config_error: str, p: Probes) -> Check:
@@ -101,9 +113,8 @@ def _model(cfg: Config, p: Probes) -> list[Check]:
         checks.append(Check(False, "model server port", f"{host}:{m.port} is in use by something that does not answer /health",
                             "stop that program or choose another port in model.server_url (and in server_cmd)"))
     warning = cfg.compaction_warning()
-    reserve, keep = cfg.compaction()
     checks.append(Check(True, "compaction", f"warning: {warning}" if warning else
-                        f"reserve {reserve}, keep recent {keep} tokens of a {m.context_window} window"))
+                        f"starts at {cfg.compact_at()} tokens of a {m.context_window} window"))
     checks.append(_kv(cfg))
     return checks
 
@@ -215,6 +226,19 @@ def _notion(cfg: Config, p: Probes) -> list[Check]:
     return checks
 
 
+def _harness(cfg: Config, p: Probes) -> Check:
+    """The private Python environment of the OpenHands SDK, or the command that replaces it."""
+    exe = shlex.split(p.harness_cmd)[0] if p.harness_cmd.strip() else str(harness.venv_python(cfg))
+    found = p.which(exe)
+    if not found:
+        return Check(False, "OpenHands SDK", f"{exe} not found", "run ./install.sh from the repository: it installs the SDK there")
+    if p.harness_cmd.strip():
+        return Check(True, "OpenHands SDK", f"replaced by IDLE_AGENT_HARNESS_CMD: {found}")
+    version = p.sdk_version(exe)
+    return Check(version == harness.sdk_version(), "OpenHands SDK", version or "installed, but it cannot be imported",
+                 f"version {harness.sdk_version()} is needed: run ./install.sh from the repository")
+
+
 def run_checks(cfg: Config, config_error: str = "", probes: Probes | None = None) -> list[Check]:
     p = probes or Probes()
     checks = [
@@ -222,10 +246,7 @@ def run_checks(cfg: Config, config_error: str = "", probes: Probes | None = None
               "Python 3.10 or newer is needed: install it and run install.sh again (PYTHON=/path/to/python3 ./install.sh)"),
         _config(cfg, config_error, p),
     ]
-    pi_exe = (shlex.split(p.pi_cmd) or ["pi"])[0]
-    pi_found = p.which(pi_exe)
-    checks.append(Check(bool(pi_found), "pi", pi_found or f"'{pi_exe}' is not on PATH",
-                        "install the pi coding agent (npm install -g @earendil-works/pi-coding-agent)"))
+    checks.append(_harness(cfg, p))
     checks.append(Check(p.exists(Path(SANDBOX_EXEC)), "sandbox-exec", SANDBOX_EXEC if p.exists(Path(SANDBOX_EXEC)) else "not found",
                         "sandbox-exec ships with macOS: the agent only runs on a Mac"))
     checks += _model(cfg, p)

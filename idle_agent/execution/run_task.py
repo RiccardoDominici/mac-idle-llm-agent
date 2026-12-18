@@ -1,17 +1,17 @@
-"""One task from start to end: copy → prompt → pi in the sandbox → automatic check → new state.
+"""One task from start to end: copy → prompt → the harness in the sandbox → automatic check → new state.
 
 Outcomes (docs/design.md §4, §5):
 - stopped from outside (user back, STOP_NOW): state QUEUED again, `attempts` unchanged, no check;
 - the model generates too slowly (cfg.min_generation_tps: thrashing under memory pressure): the same,
   QUEUED again without counting an attempt, and `on_slow` tells the caller, who frees the model;
-- any other ending (finished, time limit, loop, a tool call that could not be ended, pi error)
+- any other ending (finished, time limit, loop, a tool call that could not be ended, the harness error)
   counts as one attempt and the check runs anyway: the check is deterministic, so a model that wrote a good result and then looped or ran
   out of time still passes; the abnormal ending is noted in `outcome`;
 - check passed → DONE or NEEDS_REVIEW (per type); code types get exactly the files the check saw
   committed on the branch (if running the check changed the set of files, the task does not pass);
 - check failed → QUEUED again while attempts < cfg.max_attempts, then FAILED with the reason;
   the retry starts on a fresh copy, except for the types with `continue_after_failed_check`
-  (generic): there it continues in the same copy with a new pi session, whose prompt starts by
+  (generic): there it continues in the same copy with a new session of the harness, whose prompt starts by
   saying why the previous attempt failed (CONTINUE_PROMPT);
 - the task cannot start at all (unknown type, missing folder, merge in progress) → FAILED at once.
 `duration_min` accumulates over the attempts.
@@ -27,12 +27,12 @@ from idle_agent import lessons
 from idle_agent.tasks.base import handler_for, tool_rules
 from idle_agent.config import Config
 from idle_agent.journal import Journal, folder as journal_folder
-from idle_agent.execution import kv, pi, resume, sandbox
+from idle_agent.execution import harness, kv, resume, sandbox
 from idle_agent.execution.toolwatch import GIVE_UP_S
 from idle_agent.execution.workcopy import WorkCopyError, prepare
 from idle_agent.model import Task, State, now_iso
 
-END_NOTES = {"time": "time limit exceeded", "loop": "stopped because it was looping", "error": "pi error",
+END_NOTES = {"time": "time limit exceeded", "loop": "stopped because it was looping", "error": "harness error",
              "tool": "stopped because a tool call never returned"}
 
 
@@ -88,11 +88,7 @@ def _lessons(cfg: Config, c: Task, journal: Journal) -> str:
     return text
 
 
-def _session_exists(cfg: Config, task_id: str, session: str) -> bool:
-    return any(pi.sessions_dir(cfg, task_id).glob(f"*_{session}.jsonl"))
-
-
-def _end_dict(es: pi.PiRun) -> dict:
+def _end_dict(es: harness.HarnessRun) -> dict:
     return {"end_reason": es.end_reason, "detail": es.detail, "steps": es.steps,
             "tok_in": es.tok_in, "tok_out": es.tok_out, "seconds": es.seconds, "log": str(es.log),
             "context": es.context, "compactions": es.compactions,
@@ -100,12 +96,12 @@ def _end_dict(es: pi.PiRun) -> dict:
 
 
 def run_task(c: Task, cfg: Config, should_stop: Callable[[], bool] = lambda: False,
-             pi_cmd: Sequence[str] | None = None, stop_interval: float = 2.0,
+             harness_cmd: Sequence[str] | None = None, stop_interval: float = 2.0,
              progress: Callable[[float | None], None] | None = None,
              on_slow: Callable[[float], None] | None = None,
              tool_give_up_s: float = GIVE_UP_S) -> Task:
-    """`on_slow`: called with the measured tokens/s when pi was stopped because the model was too slow.
-    `tool_give_up_s`: see pi.run_pi."""
+    """`on_slow`: called with the measured tokens/s when the harness was stopped because the model was too slow.
+    `tool_give_up_s`: see harness.run_harness."""
     handler = handler_for(c.type)
     if handler is None:
         _forget(cfg, c.id)
@@ -116,7 +112,7 @@ def run_task(c: Task, cfg: Config, should_stop: Callable[[], bool] = lambda: Fal
         _forget(cfg, c.id)
         return _close(c, State.FAILED, f"Cannot run: {problem}.")
     journal = Journal(journal_folder(cfg.data_dir))
-    # an interrupted attempt continues on the same copy and the same pi session (docs/design.md §5-bis)
+    # an interrupted attempt continues on the same copy and the same session of the harness (docs/design.md §5-bis)
     rec = resume.read(cfg.data_dir, c.id)
     workcopy = rec.restore_workcopy() if rec else None
     if workcopy is None:
@@ -142,7 +138,7 @@ def run_task(c: Task, cfg: Config, should_stop: Callable[[], bool] = lambda: Fal
     try:
         workcopy.profile = sandbox.write_profile(
             workcopy.root / f"{workcopy.work.name}.sb",
-            [workcopy.work, pi.agent_dir(cfg), pi.sessions_dir(cfg, c.id)],
+            [workcopy.work, harness.home_dir(cfg), harness.sessions_dir(cfg, c.id)],
             extra_denied=[cfg.notion.token_file.parent, cfg.notion.token_file], model_port=cfg.model.port,
             readable=handler.readable(c))
     except ValueError as e:       # the task is about a path the model must not read: never opened, the task fails
@@ -153,16 +149,16 @@ def run_task(c: Task, cfg: Config, should_stop: Callable[[], bool] = lambda: Fal
     if handler.loop_total:
         cfg = dataclasses.replace(cfg, loop_total=handler.loop_total)
     if rec.phase == "check":
-        es = pi.PiRun(**{**rec.pi_end, "log": Path(rec.pi_end.get("log", "")),
+        es = harness.HarnessRun(**{**rec.harness_end, "log": Path(rec.harness_end.get("log", "")),
                               "last_text": "", "seconds": 0.0})
     else:
         n = c.attempts + 1
         restored = 0
-        if rec.interruptions and _session_exists(cfg, c.id, rec.session):
+        if rec.interruptions and harness.session_exists(cfg, c.id, rec.session):
             prompt = RESUME_PROMPT
             journal.save_task_file(c.id, f"prompt-{n}-resume-{rec.interruptions}.txt", prompt)
             # the server is up (the caller started it): give it back the KV cache of this conversation,
-            # so pi's replay only has to process what came after the checkpoint
+            # so the harness's replay only has to process what came after the checkpoint
             restored = kv.restore(cfg, c.id, journal, should_stop, stop_interval=stop_interval)
         else:
             prompt = handler.prompt(c, workcopy.work, output_language=getattr(cfg, "output_language", "English"))
@@ -174,9 +170,9 @@ def run_task(c: Task, cfg: Config, should_stop: Callable[[], bool] = lambda: Fal
         # the model must not touch (memory: its notes) see exactly when it could have (tasks/base.py)
         handler.before_run(c, workcopy.work)
         try:
-            es = pi.run_pi(c.id, prompt, workcopy.work, cfg, workcopy.profile,
+            es = harness.run_harness(c.id, prompt, workcopy.work, cfg, workcopy.profile,
                            limit_s=resume_limit(limit, rec.seconds), should_stop=should_stop,
-                           pi_cmd=pi_cmd, stop_interval=stop_interval, session=rec.session, progress=progress,
+                           harness_cmd=harness_cmd, stop_interval=stop_interval, session=rec.session, progress=progress,
                            env_extra=handler.environment(workcopy.work),
                            checkpoint=kv.Checkpointer(cfg, c.id, journal, saved_tokens=restored),
                            on_event=lambda name, **fields: journal.write(name, task=c.id, **fields),
@@ -200,9 +196,9 @@ def run_task(c: Task, cfg: Config, should_stop: Callable[[], bool] = lambda: Fal
             resume.save(cfg.data_dir, rec)
             return _close(c, State.QUEUED, "Interrupted (you came back to the Mac, pressed Stop now, or memory ran short): "
                            "requeued, it will resume from where it stopped.")
-        kv.remove(cfg, c.id)              # pi will not run again in this attempt
-        rec.phase, rec.pi_end = "check", {k: v for k, v in _end_dict(es).items() if k != "seconds"}
-        rec.pi_end["seconds"] = round(rec.seconds, 1)
+        kv.remove(cfg, c.id)              # the harness will not run again in this attempt
+        rec.phase, rec.harness_end = "check", {k: v for k, v in _end_dict(es).items() if k != "seconds"}
+        rec.harness_end["seconds"] = round(rec.seconds, 1)
         resume.save(cfg.data_dir, rec)
     if should_stop():         # the check can take minutes (test run): do not start it if the user is back
         return _close(c, State.QUEUED, "Interrupted before the check (you came back to the Mac, pressed Stop now, or memory ran short): "
@@ -227,15 +223,15 @@ def run_task(c: Task, cfg: Config, should_stop: Callable[[], bool] = lambda: Fal
     if ok and workcopy.git:
         try:
             workcopy.commit(list(before), f"idle-agent: {c.title}\n\nTask {c.id} ({c.type.value}), "
-                            f"written by the local model {cfg.model.pi_model}. Review before merging.")
+                            f"written by the local model {cfg.model.model_id}. Review before merging.")
         except WorkCopyError as e:
             ok, outcome = False, f"check passed but the commit on the branch failed: {e}"
     journal.save_task_file(c.id, f"check-{c.attempts}.txt",
-                         f"pi end reason: {es.end_reason} {es.detail or ''}\nsteps: {es.steps}  "
+                         f"harness end reason: {es.end_reason} {es.detail or ''}\nsteps: {es.steps}  "
                            f"tokens: {es.tok_in}/{es.tok_out}  seconds: {es.seconds:.0f}\n"
                            f"check passed: {ok}\n{outcome}\n")
     journal.write("check", task=c.id, type=c.type.value, attempt=c.attempts, ok=ok, outcome=outcome,
-                  pi_end=es.end_reason, steps=es.steps, tok_in=es.tok_in, tok_out=es.tok_out,
+                  harness_end=es.end_reason, steps=es.steps, tok_in=es.tok_in, tok_out=es.tok_out,
                   seconds=round(es.seconds), log=str(es.log), context=es.context,
                   compactions=es.compactions)
     if ok:

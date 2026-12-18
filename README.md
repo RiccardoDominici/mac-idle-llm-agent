@@ -3,7 +3,7 @@
 # mac-idle-llm-agent
 
 Put your Mac to work while you are away from it. **mac-idle-llm-agent** runs a *local* LLM coding
-agent — the [pi](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) harness talking to a
+agent — the [OpenHands Software Agent SDK](https://docs.openhands.dev/sdk) harness talking to a
 [llama.cpp](https://github.com/ggml-org/llama.cpp) server — only when you are not using the machine:
 at night, or after a stretch without keyboard and mouse input. It takes small tasks from a queue
 (write the missing tests for that module, research a question, report what could be tidied in a
@@ -41,7 +41,7 @@ The app, Idle Agent, shown here on demo data (`IdleAgent --demo-api`).
 3. **Model.** It starts your `llama-server` command, waits until it is ready, and keeps the Mac
    awake only while the model is loaded.
 4. **Sandboxed run.** The task gets its own working copy — a git worktree on a new branch, or an
-   empty folder — and pi runs there under macOS `sandbox-exec`, with loop detection
+   empty folder — and the harness runs there under macOS `sandbox-exec`, with loop detection
    and no time limit by default (a task may take the whole night).
 5. **Check.** Code, not the model, decides whether the result counts: only test files changed and
    the tests pass; only docstrings changed; the suggestions name paths that really exist; the
@@ -91,8 +91,8 @@ The app, Idle Agent, shown here on demo data (`IdleAgent --demo-api`).
   Spanish and German.
 - **`idle-agent doctor`** to check the installation and `idle-agent notion-setup` to create the
   Notion database.
-- Python standard library only; the app is plain Swift and AppKit. No packages to install besides
-  pi.
+- Python standard library only for the agent; the app is plain Swift and AppKit. The one large
+  dependency, the OpenHands SDK, is installed by `install.sh` in a private environment of its own.
 
 ## Requirements
 
@@ -101,7 +101,7 @@ The app, Idle Agent, shown here on demo data (`IdleAgent --demo-api`).
 | Mac | Apple Silicon laptop. The menu bar app targets **macOS 13 (Ventura) or newer** |
 | RAM | 16 GB is the practical minimum; with more memory you can run a better model. The model's GGUF file plus its context should fit in RAM for reasonable speed |
 | Python | 3.10 or newer |
-| Node.js and npm | to install pi (`npm install -g @earendil-works/pi-coding-agent`) |
+| Python 3.12 or newer | for the OpenHands SDK only. `install.sh` creates its environment (about 530 MB) with [uv](https://docs.astral.sh/uv/) when it is installed (uv downloads Python 3.12 if needed), otherwise with a Python 3.12+ found on the `PATH` |
 | llama.cpp | `llama-server` (`brew install llama.cpp`), or any server that answers `GET /health` and serves an OpenAI-compatible `/v1` API |
 | A model | a GGUF chat model with tool-calling support |
 | Xcode Command Line Tools | `swiftc`, to build the menu bar app, and `git` (`xcode-select --install`) |
@@ -113,8 +113,6 @@ Notion is optional: see [Why connect Notion](#why-connect-notion).
 If you already have `llama-server` and a GGUF model:
 
 ```sh
-npm install -g @earendil-works/pi-coding-agent
-
 git clone <repository-url> mac-idle-llm-agent
 cd mac-idle-llm-agent
 ./install.sh
@@ -190,7 +188,7 @@ task instructions: the model reads them.
 
 | | |
 |---|---|
-| [docs/setup.md](docs/setup.md) | step-by-step installation: llama.cpp, a model, pi, the agent, power settings, Notion, first task |
+| [docs/setup.md](docs/setup.md) | step-by-step installation: llama.cpp, a model, the harness (OpenHands SDK), the agent, power settings, Notion, first task |
 | [docs/usage.md](docs/usage.md) | command reference, task types, task lifecycle, the menu bar app, journal, report, reviewing results |
 | [docs/configuration.md](docs/configuration.md) | every configuration key and environment variable |
 | [docs/architecture.md](docs/architecture.md) | components, data flow, resume, compaction, Notion sync, file layout |
@@ -214,8 +212,8 @@ The agent hands a weak model a shell, unattended. It is built on the assumption 
   files, browser and mail data, or the Notion token. It cannot reach other services on localhost
   (only the model's port) or the Docker socket, and cannot run `sudo`, `osascript`, `launchctl`,
   `docker` and similar tools.
-- **Its environment is clean.** No API keys or tokens are passed to pi, and pi runs with a private
-  configuration; your own `~/.pi` is not used.
+- **Its environment is clean.** No API keys or tokens are passed to the harness, and it runs with a
+  private home folder; your own `~/.openhands` is never read.
 - **Success is decided by code.** Each task type has a deterministic check. What the model says
   about its own work is ignored.
 - **Nothing is pushed, merged or deleted.** Code results wait on a branch named
@@ -237,7 +235,7 @@ keeps your data. To remove that too:
 
 ```sh
 rm -rf ~/.config/mac-idle-llm-agent          # configuration and Notion token
-rm -rf ~/.local/share/mac-idle-llm-agent     # queue, journal, pi sessions
+rm -rf ~/.local/share/mac-idle-llm-agent     # queue, journal, harness sessions and its SDK environment
 rm -rf ~/idle-agent-work                     # working copies and results
 ```
 

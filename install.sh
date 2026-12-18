@@ -4,11 +4,13 @@
 #   ~/.config/mac-idle-llm-agent/config.json     copied from config.example.json, only if missing
 #   /Applications/IdleAgent.app                  the app (menu bar, window, screen saver; built with swiftc);
 #                                                ~/Applications when /Applications is not writable
+#   <data_dir>/openhands/venv                    the harness: the OpenHands SDK in a Python environment of its own
 #   ~/Library/LaunchAgents/io.github.mac-idle-llm-agent.{agent,app}.plist
 # Re-runnable. `./install.sh --remove` unloads the LaunchAgents and removes the command, the app and
 # the plists; the configuration, the queue and the journal are kept.
 #
 # Environment: PYTHON=/path/to/python3 to choose the interpreter (3.10 or newer);
+#              IDLE_AGENT_SKIP_HARNESS=1 to leave the OpenHands SDK alone (neither installed nor updated);
 #              IDLE_AGENT_SKIP_APP=1 to install the command and the agent only, without the app;
 #              IDLE_AGENT_APP=/path/to/IdleAgent.app to install an already built app instead of building it;
 #              IDLE_AGENT_APP_DIR=/some/folder to put the app there (default /Applications, else ~/Applications).
@@ -101,10 +103,46 @@ DATA_DIR="$(PYTHONPATH="$HERE" IDLE_AGENT_CONFIG="$CONFIG" "$PY" -c \
 mkdir -p "$DATA_DIR/journal"
 echo "Data directory: $DATA_DIR"
 
-# PATH of the LaunchAgent: launchd does not read the shell profile, so add where pi lives now
-AGENT_PATH="$HOME/.local/bin"
-if PI="$(command -v pi 2>/dev/null)"; then AGENT_PATH="$AGENT_PATH:$(dirname "$PI")"; fi
-AGENT_PATH="$AGENT_PATH:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+# The harness: the OpenHands SDK needs Python 3.12 and many packages, the agent needs neither, so the SDK
+# gets its own environment. The copy of the requirements written at the end says that it is complete.
+install_harness() {
+  local wanted="$HERE/idle_agent/runner/requirements.txt" dir="$DATA_DIR/openhands" candidate python=""
+  local venv="$dir/venv"
+  if [ -x "$venv/bin/python" ] && cmp -s "$wanted" "$venv/installed-requirements.txt"; then
+    echo "OpenHands SDK: $venv (up to date)"
+    return 0
+  fi
+  echo "OpenHands SDK: installing in $venv (about 530 MB, a few minutes)..."
+  mkdir -p "$dir"
+  rm -rf "$venv"
+  if command -v uv >/dev/null 2>&1; then
+    uv venv --quiet --python 3.12 "$venv" || return 1
+    uv pip install --quiet --python "$venv/bin/python" --compile-bytecode -r "$wanted" || return 1
+  else
+    for candidate in python3.12 python3.13 python3 /opt/homebrew/bin/python3.12 /opt/homebrew/bin/python3.13; do
+      if command -v "$candidate" >/dev/null 2>&1 \
+         && "$candidate" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 12) else 1)' 2>/dev/null; then
+        python="$candidate"; break
+      fi
+    done
+    if [ -z "$python" ]; then
+      echo "The OpenHands SDK needs uv (brew install uv) or Python 3.12 or newer: install one and run $0 again." >&2
+      return 1
+    fi
+    "$python" -m venv "$venv" || return 1
+    "$venv/bin/python" -m pip install --quiet --disable-pip-version-check -r "$wanted" || return 1
+  fi
+  cp "$wanted" "$venv/installed-requirements.txt"
+  echo "OpenHands SDK: $venv"
+}
+if [ "${IDLE_AGENT_SKIP_HARNESS:-}" = "1" ]; then
+  echo "OpenHands SDK: skipped (IDLE_AGENT_SKIP_HARNESS=1)"
+else
+  install_harness || { echo "The OpenHands SDK was not installed: nothing was loaded." >&2; exit 1; }
+fi
+
+# PATH of the LaunchAgent: launchd does not read the shell profile
+AGENT_PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 LABELS=("$AGENT_LABEL")
 if [ "${IDLE_AGENT_SKIP_APP:-}" = "1" ]; then

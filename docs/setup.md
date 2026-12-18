@@ -3,9 +3,9 @@
 A complete walk-through from a clean Mac to a first night of work. Allow half an hour plus the time
 to download a model.
 
-Contents: [1. Tools](#1-command-line-tools-python-node) ·
+Contents: [1. Tools](#1-command-line-tools-and-python) ·
 [2. llama.cpp](#2-llamacpp) · [3. A model](#3-choose-and-download-a-model) ·
-[4. The server command](#4-write-and-test-the-server-command) · [5. pi](#5-install-pi) ·
+[4. The server command](#4-write-and-test-the-server-command) · [5. The harness](#5-the-harness-openhands-sdk) ·
 [6. Install the agent](#6-clone-and-install) · [7. Configure](#7-edit-the-configuration) ·
 [8. Doctor](#8-run-the-doctor) · [9. Power settings](#9-power-settings) ·
 [10. Notion queue (optional)](#10-optional-the-queue-in-notion) ·
@@ -18,13 +18,13 @@ Contents: [1. Tools](#1-command-line-tools-python-node) ·
 |---|---|
 | Mac | Apple Silicon, macOS 13 (Ventura) or newer |
 | RAM | 16 GB is the practical minimum; more RAM means a better model |
-| Python | 3.10 or newer (standard library only, nothing to `pip install`) |
-| Node.js and npm | to install the pi coding agent |
+| Python | 3.10 or newer for the agent (standard library only, nothing to `pip install`); 3.12 or newer for the harness, see [step 5](#5-the-harness-openhands-sdk) |
+| Disk | about 530 MB for the harness's private environment, plus the model |
 | llama.cpp | `llama-server` |
 | A model | one GGUF file that supports tool calling |
 | Xcode Command Line Tools | `swiftc` to build the menu bar app, and `git` |
 
-## 1. Command line tools, Python, Node
+## 1. Command line tools and Python
 
 ```sh
 xcode-select --install          # git and swiftc; skip if already installed
@@ -33,10 +33,11 @@ xcode-select --install          # git and swiftc; skip if already installed
 If you do not have [Homebrew](https://brew.sh), install it, then:
 
 ```sh
-brew install python node
+brew install python
 python3 --version               # must be 3.10 or newer
-node --version && npm --version
 ```
+
+The harness needs Python 3.12 as well; step 5 explains how `install.sh` gets it.
 
 The Python that ships with the Command Line Tools is 3.9 on some macOS versions, which is too old;
 the Homebrew one is fine.
@@ -144,17 +145,23 @@ speeds and the reasons behind the flags above.
 Note how long the model takes to load and how fast it writes. Then **stop the server** (Ctrl+C).
 This matters: the agent refuses to start while any other `llama-server` process is running.
 
-## 5. Install pi
+## 5. The harness (OpenHands SDK)
 
-```sh
-npm install -g @earendil-works/pi-coding-agent
-which pi
-```
+The harness is the [OpenHands Software Agent SDK](https://docs.openhands.dev/sdk), pinned to one
+version in `idle_agent/runner/requirements.txt`. You do not install it by hand: `install.sh` (step 6)
+creates a private Python environment for it, `<data_dir>/openhands/venv`, which takes about 530 MB.
+The SDK needs Python 3.12 or newer, so the environment is made:
 
-You do not need to configure pi. On every run the agent writes a private pi configuration
-(`<data_dir>/pi-agent/models.json` and `settings.json`) from the `model` section of its own
-configuration, and points pi at it. Your own `~/.pi`, if you use pi yourself, is neither read nor
-changed.
+- with [uv](https://docs.astral.sh/uv/) when it is installed; uv also downloads a Python 3.12 if none
+  is there, or
+- otherwise with a Python 3.12 (or newer) found on your `PATH`.
+
+`install.sh` leaves the environment alone when the requirements have not changed since the last
+install, so running it again is quick.
+
+You do not need to configure the harness. On every run the agent writes the model settings into the
+request it gives the harness, and the harness keeps its own files in `<data_dir>/openhands/home`. Your
+own `~/.openhands`, if you use the SDK yourself, is neither read nor changed.
 
 ## 6. Clone and install
 
@@ -170,6 +177,8 @@ Keep the clone where it is: the installed command runs the code from this folder
 
 - writes the command `~/.local/bin/idle-agent`, a small wrapper that runs this checkout with the
   Python it found;
+- creates the harness's environment, `<data_dir>/openhands/venv`, with the OpenHands SDK in it, unless
+  the requirements have not changed since the last install (step 5);
 - copies `config.example.json` to `~/.config/mac-idle-llm-agent/config.json`, **only if that file
   does not exist yet**;
 - builds the menu bar app with `swiftc` and copies it to `/Applications/IdleAgent.app` (`~/Applications` if `/Applications` is not writable, or the folder in `IDLE_AGENT_APP_DIR`), with its icon;
@@ -185,13 +194,17 @@ Options:
 | `PYTHON=/path/to/python3 ./install.sh` | choose the interpreter (3.10 or newer) |
 | `IDLE_AGENT_SKIP_APP=1 ./install.sh` | install the command and the agent only, without the app |
 | `IDLE_AGENT_APP=/path/to/IdleAgent.app ./install.sh` | install an already built app instead of building it |
+| `IDLE_AGENT_SKIP_HARNESS=1 ./install.sh` | do not create the harness environment (on purpose; `doctor` then reports the SDK as missing) |
 
 If `~/.local/bin` is not on your `PATH`, add it (`export PATH="$HOME/.local/bin:$PATH"` in
 `~/.zshrc`) or call the command by its full path.
 
+Installs made before the switch to the OpenHands SDK left `pi-agent/` and `pi-sessions/` in the data
+directory; nothing reads them any more, so you can delete them.
+
 Some values are fixed at install time: the path of the clone, the Python interpreter, the data
-directory, and the `PATH` the LaunchAgent uses to find `pi` and `node`. **Run `./install.sh` again**
-after you move the clone, change `data_dir`, or reinstall Node or pi somewhere else.
+directory, and the harness environment in `<data_dir>/openhands/venv`. **Run `./install.sh` again**
+after you move the clone, change `data_dir`, or reinstall Python somewhere else.
 
 Right after installation the agent is already running, but it does nothing: `model.server_cmd` is
 empty, so the model cannot start.
@@ -241,11 +254,11 @@ It prints one line per check, `✓` or `✗`, and a `fix:` hint under each faile
 ```
 ✓ Python: 3.12.7
 ✓ configuration: ~/.config/mac-idle-llm-agent/config.json
-✓ pi: /opt/homebrew/bin/pi
+✓ OpenHands SDK: 1.73.1
 ✓ sandbox-exec: /usr/bin/sandbox-exec
 ✓ model server command: /opt/homebrew/bin/llama-server
 ✓ model server port: 127.0.0.1:8099 is free
-✓ compaction: reserve 19661, keep recent 9830 tokens of a 65536 window
+✓ compaction: starts at 45875 tokens of a 65536 window
 ✓ KV checkpoints: on (llama.cpp only): the agent adds --slot-save-path ~/.local/share/mac-idle-llm-agent/kv to the server command; saved at most every 300 s while a task runs, when the conversation grew by 8000 tokens, at most 8000 MB on disk
 ✓ Notion: not configured: local queue only
 ✓ menu bar app: /Applications/IdleAgent.app

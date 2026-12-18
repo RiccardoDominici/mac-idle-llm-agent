@@ -1,4 +1,4 @@
-; sandbox-exec profile for pi and for every command that runs model-written code.
+; sandbox-exec profile for the harness and for every command that runs model-written code.
 ; Filled in by idle_agent/execution/sandbox.py. SBPL is last-match-wins, so the order matters:
 ; writes are denied everywhere, then allowed in a few places; the read denials on secrets come
 ; last and therefore win over everything (even inside a writable directory).

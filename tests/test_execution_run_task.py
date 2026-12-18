@@ -1,16 +1,16 @@
-"""run_task end to end with the fake pi and the real sandbox."""
+"""run_task end to end with the fake harness and the real sandbox."""
 import unittest
 from pathlib import Path
 
 from idle_agent.execution.run_task import run_task
 from idle_agent.model import Task, State, TaskType
-from tests.execution_helpers import FAKE_PI, HAS_SANDBOX, GOOD_CLEANUP, NEW_TEST, Base, git
+from tests.execution_helpers import FAKE_HARNESS, HAS_SANDBOX, GOOD_CLEANUP, NEW_TEST, Base, git
 
 
 @unittest.skipUnless(HAS_SANDBOX, "sandbox-exec not available")
 class TestRunTask(Base):
     def execute(self, c, **kw):
-        return run_task(c, self.cfg, pi_cmd=FAKE_PI, **kw)
+        return run_task(c, self.cfg, harness_cmd=FAKE_HARNESS, **kw)
 
     def test_file_task_done(self):
         self.fake("ok", {"CLEANUP.md": GOOD_CLEANUP})
@@ -19,7 +19,7 @@ class TestRunTask(Base):
         self.assertEqual(c.result, str(self.cfg.work_dir / c.id / "work" / "CLEANUP.md"))
         self.assertEqual(Path(c.result).read_text(), GOOD_CLEANUP)
         self.assertGreaterEqual(c.duration_min, 0)
-        self.assertTrue((self.cfg.data_dir / "journal" / "tasks" / c.id / "pi-1.jsonl").exists())
+        self.assertTrue((self.cfg.data_dir / "journal" / "tasks" / c.id / "harness-1.jsonl").exists())
         self.assertTrue((self.cfg.data_dir / "journal" / "tasks" / c.id / "prompt-1.txt").exists())
         self.assertTrue((self.cfg.data_dir / "journal" / "tasks" / c.id / "check-1.txt").exists())
 
@@ -34,21 +34,21 @@ class TestRunTask(Base):
         self.assertTrue((self.cfg.work_dir / c.id / "work-2").is_dir())
 
     def test_stopped_by_user_requeued_without_counting(self):
-        self.fake("slow", PI_FAKE_PID=str(self.tmp / "pid"))
+        self.fake("slow", HARNESS_FAKE_PID=str(self.tmp / "pid"))
         c = self.execute(self.make_cleanup_task(attempts=1), should_stop=lambda: True, stop_interval=0.2)
         self.assertEqual((c.state, c.attempts), (State.QUEUED, 1))
         self.assertIn("Interrupted", c.outcome)
 
     def test_tool_calls_are_journaled_and_a_hung_one_is_killed(self):
-        self.fake("hang", {"CLEANUP.md": GOOD_CLEANUP}, PI_FAKE_PID=str(self.tmp / "pid"))
+        self.fake("hang", {"CLEANUP.md": GOOD_CLEANUP}, HARNESS_FAKE_PID=str(self.tmp / "pid"))
         self.cfg.tool_call_max_min = 0.5 / 60
         c = self.execute(self.make_cleanup_task())
         self.assertEqual((c.state, c.attempts), (State.DONE, 1), c.outcome)        # the task went on and passed
         started, timeouts = self.events("tool_call"), self.events("tool_call_timeout")
-        self.assertEqual([(r["task"], r["tool"]) for r in started], [(c.id, "bash"), (c.id, "write")])
+        self.assertEqual([(r["task"], r["tool"]) for r in started], [(c.id, "terminal"), (c.id, "file_editor")])
         self.assertEqual(len(timeouts), 1)
         self.assertEqual((timeouts[0]["task"], timeouts[0]["tool"], timeouts[0]["command"]),
-                         (c.id, "bash", "sleep 300; touch after-the-kill"))
+                         (c.id, "terminal", "sleep 300; touch after-the-kill"))
         self.assertGreaterEqual(timeouts[0]["killed"], 1)
 
     def test_a_tool_call_that_cannot_be_ended_counts_as_an_attempt(self):

@@ -1,1 +1,1 @@
-"""Execution of one task (docs/design.md §5): working copy, sandbox, pi run, automatic check."""
+"""Execution of one task (docs/design.md §5): working copy, sandbox, the harness run, automatic check."""

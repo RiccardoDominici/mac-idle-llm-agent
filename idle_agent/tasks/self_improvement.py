@@ -11,9 +11,9 @@ Two halves:
 The type hooks get neither the config nor the queue, so the input file is built by whoever creates
 the task (idle_agent.proactive) and its path travels in `folder`; `prompt()` copies it into the
 working copy as FAILURES.md. No file, or a file with no failures → `problems()` gives the reason
-and pi is not run.
+and the harness is not run.
 
-Check (deterministic), against the ORIGINAL input file (the copy in the work dir is writable by pi):
+Check (deterministic), against the ORIGINAL input file (the copy in the work dir is writable by the harness):
 1. PROPOSALS.md exists;
 2. at least one proposal = a `- Type: <type>` line followed by its `Change:` and `Why:` lines
    (the Italian labels `Tipo:`, `Modifica:`, `Perché:` are accepted too);

@@ -22,8 +22,8 @@ APP_LIST_FILE = "freeze-never.json"
 # display name -> patterns. Most system programs live outside the application folders and are never
 # candidates anyway; they are listed so that the rule is written down in one place.
 BUILTIN: dict[str, tuple[str, ...]] = {
-    "mac-idle-llm-agent (agent, menu bar app, model server, pi)": (
-        "IdleAgent", "io.github.mac-idle-llm-agent*", "idle-agent", "llama-server", "pi"),
+    "mac-idle-llm-agent (agent, menu bar app, model server, harness)": (
+        "IdleAgent", "io.github.mac-idle-llm-agent*", "idle-agent", "llama-server", "*/openhands/venv/*"),
     "macOS (WindowServer, loginwindow, Dock, Finder, Control Center, Spotlight, audio)": (
         "launchd", "WindowServer", "loginwindow", "Dock", "Finder", "SystemUIServer", "ControlCenter",
         "Control Center", "Spotlight", "coreaudiod", "NotificationCenter", "com.apple.dock*",

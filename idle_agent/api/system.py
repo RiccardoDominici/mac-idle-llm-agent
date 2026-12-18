@@ -40,7 +40,7 @@ def status(args, payload) -> dict:
 def restart(args, payload) -> dict:
     """`launchctl kickstart -k` of the main loop: launchd kills it and starts it again at once.
     Refused while it works, unless `force`. A forced restart loses nothing but the work in progress:
-    when the agent starts it stops the model and pi the old one left, thaws the apps, and puts the
+    when the agent starts it stops the model and the harness that the old one left, thaws the apps, and puts the
     task that was running back to Queued (Agent.recover)."""
     force = payload.get("force", False)
     if not isinstance(force, bool):

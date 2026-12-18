@@ -38,7 +38,7 @@ present.
 - The app treats a status older than 180 s as "agent not running". The agent rewrites the file at
   every change of phase and at least every 30 s while a task runs.
 - `tokens_per_s` is the rolling generation speed of the running task: output tokens divided by generation
-  seconds over the last five assistant messages, read from pi's stream. It is `null` until the first
+  seconds over the last five assistant messages, read from the harness's event stream. It is `null` until the first
   message of a task ends and whenever the phase is `idle`.
 - `manual` is also true during an `idle-agent run-task`, which writes this file itself (phase
   `starting`/`working`) and keeps it fresh; while it holds `<data_dir>/run-task.lock` the background loop
@@ -194,8 +194,7 @@ Secrets (the Notion token) are never printed by any command.
   (`model.sampling`: any sub-key is accepted, `choices` lists the ones to offer); `notion.mapping` and
   `report.mapping` are `"mapping"`. `model.kv_resume` is an
   `"enum"` whose choices are `["auto", true, false]`. `"list"` and `"command"` are lists of strings.
-  `default` is `null` for the keys whose default is derived (`status_file`, `compaction_reserve`,
-  `compaction_keep_recent`).
+  `default` is `null` for the keys whose default is derived (`status_file`, `compaction_reserve`).
 - **`api config-set`**: a `null` value removes the key (back to its default). Keys are checked one by one
   (type, range, choices), then the whole result must be accepted by the agent's own validation; nothing is
   written otherwise. Also returns `"changed": [dotted keys whose value really changed]`; when it is empty
@@ -215,7 +214,7 @@ Secrets (the Notion token) are never printed by any command.
 - **`api restart`**: runs `launchctl kickstart -k gui/<uid>/io.github.mac-idle-llm-agent.agent`. Without
   `force` it answers `{"ok": false, "message": …}` (exit 0) while the phase is not `idle` and the status is
   fresh (< 180 s). With `force` launchd kills the agent as it is; the new instance, at its start, stops the
-  model server and pi left behind, thaws frozen apps, and puts the task that was running back to `Queued`
+  model server and the harness left behind, thaws frozen apps, and puts the task that was running back to `Queued`
   (attempts unchanged; it resumes from its saved conversation). No input = `force: false`.
 - **`api control`**: `start_now` creates `START_NOW` and removes `STOP_NOW`; `stop_now` the reverse;
   `dont_start_tonight` creates `DONT_START`; `allow_tonight` removes it. An existing file is not rewritten.

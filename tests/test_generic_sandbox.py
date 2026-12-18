@@ -1,5 +1,5 @@
 """What a generic task is promised, checked for real: under a generated sandbox-exec profile, with the
-clean environment plus the variables of execution/toolenv.py (exactly what pi gets), dependencies
+clean environment plus the variables of execution/toolenv.py (exactly what the harness gets), dependencies
 install inside the workspace and git works there. Needs the network: skipped when offline."""
 import os
 import shutil

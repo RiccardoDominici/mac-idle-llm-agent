@@ -176,7 +176,7 @@ class Agent:
         return self.deps.run(c, self.cfg, self.should_stop, **{k: v for k, v in extra.items() if k in parameters})
 
     def _on_slow(self, tokens_per_s: float) -> None:
-        """The executor stopped pi because the model was crawling (thrashing under memory pressure).
+        """The executor stopped the harness because the model was crawling (thrashing under memory pressure).
         As for any stop, the server gets SIGTERM at once: the memory is what the Mac is short of."""
         self._slow_tps = tokens_per_s
         begin = getattr(self.deps.server, "begin_stop", None)
@@ -194,7 +194,7 @@ class Agent:
 
     def should_stop(self) -> bool:
         """_should_stop, plus: the first time it says yes, the model server gets SIGTERM at once.
-        Freeing the memory is what the user is waiting for; stopping pi, saving the resume record and
+        Freeing the memory is what the user is waiting for; stopping the harness, saving the resume record and
         syncing Notion can happen while llama-server is already exiting."""
         if not self._should_stop():
             return False
@@ -505,7 +505,7 @@ class Agent:
             self.journal.write("kv_removed", files=removed)
 
     def run(self, max_steps: int | None = None) -> None:
-        """Main loop. SIGTERM/SIGINT (launchd stop, logout, Ctrl+C) stop pi and the model before exiting."""
+        """Main loop. SIGTERM/SIGINT (launchd stop, logout, Ctrl+C) stop the harness and the model before exiting."""
         import signal
         import threading
 

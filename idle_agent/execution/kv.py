@@ -6,14 +6,14 @@ file (`POST /slots/0?action=save`) and load it back (`action=restore`). Measured
 3,932-token slot saved in 3.2 s (303 MB), restored in 0.26 s after a server restart; the resumed
 conversation then re-processed 520 prompt tokens instead of 3,890 (5.9 s instead of 32 s).
 
-While pi works, the slot is saved at most every `model.kv_save_interval_s`, and only when the conversation
+While the harness works, the slot is saved at most every `model.kv_save_interval_s`, and only when the conversation
 has grown by `model.kv_min_new_tokens`, to `<task id>.tmp.bin` and renamed
-to `<task id>.bin` only after the server said it is complete. On resume the file is restored before pi
+to `<task id>.bin` only after the server said it is complete. On resume the file is restored before the harness
 starts. Everything here is best effort: a failed save or restore is written in the journal and
-ignored, pi then simply re-reads the conversation.
+ignored, the harness then simply re-reads the conversation.
 
 The server defers a save while the slot is generating and runs it when the slot is free (between two
-requests of pi; checked in llama.cpp's server source: `queue_tasks.defer`), so a save request can stay
+requests of the harness; checked in llama.cpp's server source: `queue_tasks.defer`), so a save request can stay
 open for a whole model answer: hence the long timeout and the background thread. `--slot-save-path`
 must be an existing directory or llama-server refuses to start; without the flag the endpoints
 answer 501.
@@ -191,9 +191,9 @@ def _error(e: BaseException) -> str:
     return repr(e)[:300]
 
 
-# ---------------------------------------------------------------------- saving while pi works
+# ---------------------------------------------------------------------- saving while the harness works
 class Checkpointer:
-    """Saves the slot of one task every `interval` seconds. `tick()` is called from run_pi's poll loop
+    """Saves the slot of one task every `interval` seconds. `tick()` is called from run_harness's poll loop
     (only while no stop is pending) and never blocks: the save runs in a thread, one at a time."""
 
     def __init__(self, cfg: Config, task_id: str, journal: Journal, *,
@@ -217,7 +217,7 @@ class Checkpointer:
 
     def tick(self, tokens: int = 0) -> bool:
         """Start a save if one is due. `tokens`: size of the conversation at the last model call (from
-        pi's usage: llama-server's GET /slots has no such count). Returns True when a save was started.
+        the harness's usage: llama-server's GET /slots has no such count). Returns True when a save was started.
 
         Due = at least `interval` since the last one, and the conversation has grown by at least
         model.kv_min_new_tokens since the last successful save. A full-context checkpoint is ~5 GB and
@@ -272,7 +272,7 @@ class Checkpointer:
                                    seconds=round(time.monotonic() - t0, 1))
             return
         with self._lock:
-            if self._closed:         # pi already ended: the caller may have deleted the checkpoint
+            if self._closed:         # the harness already ended: the caller may have deleted the checkpoint
                 self._discard(tmp)
                 return
             try:
@@ -296,17 +296,17 @@ class Checkpointer:
             pass
 
     def close(self) -> None:
-        """pi ended: no new save, and a save still in flight is thrown away when it completes
+        """the harness ended: no new save, and a save still in flight is thrown away when it completes
         (it never blocks the caller, who is often stopping everything because the user is back)."""
         with self._lock:
             self._closed = True
 
 
-# ---------------------------------------------------------------------- restoring before pi resumes
+# ---------------------------------------------------------------------- restoring before the harness resumes
 def restore(cfg: Config, task_id: str, journal: Journal, should_stop: Callable[[], bool] = lambda: False, *,
             stop_interval: float = 2.0, post: Callable[..., dict] = post) -> int:
     """Load the task's checkpoint into the slot, if there is one. The server must be up. Returns the
-    tokens restored, 0 if none; a failure is journalled and ignored (pi re-reads the conversation).
+    tokens restored, 0 if none; a failure is journalled and ignored (the harness re-reads the conversation).
     Gives up waiting, without an error, as soon as `should_stop` says yes."""
     if not enabled(cfg) or not _safe(task_id):
         return 0

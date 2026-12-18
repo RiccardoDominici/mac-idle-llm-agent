@@ -1,17 +1,18 @@
 """KV checkpoints (execution/kv.py) against a fake llama-server: the server command, the periodic save
 with its atomic rename, the restore on resume, the clean-up, the disk limit."""
 import json
+import shutil
 import threading
 import time
 import unittest
 import unittest.mock
 
 from idle_agent.config import Config, ModelConfig
-from idle_agent.execution import kv, pi, resume, sandbox
+from idle_agent.execution import harness, kv, resume, sandbox
 from idle_agent.execution.run_task import RESUME_PROMPT, run_task
 from idle_agent.journal import Journal
 from idle_agent.model import State
-from tests.execution_helpers import FAKE_PI, HAS_SANDBOX, GOOD_CLEANUP, Base
+from tests.execution_helpers import FAKE_HARNESS, HAS_SANDBOX, GOOD_CLEANUP, Base
 
 
 def wait_for(condition, seconds=5.0):
@@ -192,7 +193,7 @@ class TestCheckpointer(KvBase):
         self.clock[0] = 1
         self.assertTrue(s.tick())
         self.assertTrue(wait_for(lambda: self.llama.requests))
-        s.close()                                               # pi ended; returns at once
+        s.close()                                               # the harness ended; returns at once
         self.clock[0] = 10
         self.assertFalse(s.tick())
         self.llama.hold.set()
@@ -295,27 +296,27 @@ class TestRestoreAndCleanUp(KvBase):
 
 
 @unittest.skipUnless(HAS_SANDBOX, "sandbox-exec not available")
-class TestWithPi(KvBase):
-    """The whole path with the fake pi: saved while pi works, restored before pi resumes, deleted at the end."""
+class TestWithTheHarness(KvBase):
+    """The whole path with the fake harness: saved while the harness works, restored before the harness resumes, deleted at the end."""
 
     def test_saved_while_pi_works_and_never_after_a_stop(self):
         work = self.tmp / "work"
         work.mkdir()
-        profile = sandbox.write_profile(self.tmp / "p.sb", [work, pi.agent_dir(self.cfg), pi.sessions_dir(self.cfg, "c1")])
-        self.fake("crawl", PI_FAKE_CRAWL=json.dumps({"deltas": 30, "every_s": 0.05}))
+        profile = sandbox.write_profile(self.tmp / "p.sb", [work, harness.home_dir(self.cfg), harness.sessions_dir(self.cfg, "c1")])
+        self.fake("crawl", HARNESS_FAKE_CRAWL=json.dumps({"deltas": 30, "every_s": 0.05}))
         polls = []
-        es = pi.run_pi("c1", "prompt", work, self.cfg, profile, limit_s=30, pi_cmd=FAKE_PI, kill_grace=1,
+        es = harness.run_harness("c1", "prompt", work, self.cfg, profile, limit_s=30, harness_cmd=FAKE_HARNESS, kill_grace=1,
                        should_stop=lambda: polls.append(1) and False, stop_interval=0.1,
                        checkpoint=kv.Checkpointer(self.cfg, "c1", self.journal))
         self.assertEqual(es.end_reason, "finished")
         self.assertGreaterEqual(len(self.events("kv_saved")), 2)            # ~1.5 s of work, one every 0.3 s
         self.assertGreater(len(polls), len(self.llama.requests))            # the poll never waited for a save
         self.assertTrue(kv.checkpoint_file(self.cfg, "c1").exists())
-        # a stop seen at the first poll: pi is stopped and no save is ever asked for
+        # a stop seen at the first poll: the harness is stopped and no save is ever asked for
         before = len(self.llama.requests)
-        self.fake("crawl", PI_FAKE_CRAWL=json.dumps({"every_s": 0.05}))
+        self.fake("crawl", HARNESS_FAKE_CRAWL=json.dumps({"every_s": 0.05}))
         self.cfg.model.kv_save_interval_s = 0.001
-        es = pi.run_pi("c1", "prompt", work, self.cfg, profile, limit_s=30, pi_cmd=FAKE_PI, kill_grace=1,
+        es = harness.run_harness("c1", "prompt", work, self.cfg, profile, limit_s=30, harness_cmd=FAKE_HARNESS, kill_grace=1,
                        should_stop=lambda: True, stop_interval=0.1,
                        checkpoint=kv.Checkpointer(self.cfg, "c1", self.journal))
         self.assertEqual(es.end_reason, "stopped")
@@ -323,14 +324,14 @@ class TestWithPi(KvBase):
 
     def interrupted(self, c):
         argv = self.tmp / "argv.jsonl"
-        self.fake("slow", PI_FAKE_PID=str(self.tmp / "pid"), PI_FAKE_ARGV=str(argv))
+        self.fake("slow", HARNESS_FAKE_PID=str(self.tmp / "pid"), HARNESS_FAKE_REQUESTS=str(argv))
         t0 = time.monotonic()
-        c = run_task(c, self.cfg, pi_cmd=FAKE_PI, stop_interval=0.1,
+        c = run_task(c, self.cfg, harness_cmd=FAKE_HARNESS, stop_interval=0.1,
                      should_stop=lambda: time.monotonic() - t0 > 1.5)
         self.assertEqual((c.state, c.attempts), (State.QUEUED, 0), c.outcome)
         return c
 
-    def test_interrupted_task_keeps_its_checkpoint_and_resume_restores_it_before_pi(self):
+    def test_interrupted_task_keeps_its_checkpoint_and_resume_restores_it_before_the_harness(self):
         c = self.interrupted(self.make_cleanup_task())
         self.assertEqual(self.files(), [f"{c.id}.bin"])
         self.assertTrue(self.events("kv_saved"))
@@ -338,15 +339,15 @@ class TestWithPi(KvBase):
         argv = self.tmp / "argv.jsonl"
         seen = {}
 
-        def post(url, action, filename, timeout):                           # was pi already running?
+        def post(url, action, filename, timeout):                           # was the harness already running?
             seen[action] = len(argv.read_text().splitlines())
             return kv.post(url, action, filename, timeout)
-        self.fake("ok", {"CLEANUP.md": GOOD_CLEANUP}, PI_FAKE_ARGV=str(argv))
+        self.fake("ok", {"CLEANUP.md": GOOD_CLEANUP}, HARNESS_FAKE_REQUESTS=str(argv))
         with unittest.mock.patch.object(kv.restore, "__kwdefaults__", {**kv.restore.__kwdefaults__, "post": post}):
-            c = run_task(c, self.cfg, pi_cmd=FAKE_PI)
+            c = run_task(c, self.cfg, harness_cmd=FAKE_HARNESS)
         self.assertEqual((c.state, c.attempts), (State.DONE, 1), c.outcome)
-        self.assertEqual(seen, {"restore": 1})                              # one pi run so far: the first
-        self.assertEqual(json.loads(argv.read_text().splitlines()[1])[-1], RESUME_PROMPT)
+        self.assertEqual(seen, {"restore": 1})                              # one run of the harness so far: the first
+        self.assertEqual(json.loads(argv.read_text().splitlines()[1])["prompt"], RESUME_PROMPT)
         restored = self.events("kv_restored")
         self.assertEqual([(r["task"], r["tokens"]) for r in restored], [(c.id, 1000)])
         self.assertEqual(self.files(), [])                                  # attempt counted: checkpoint deleted
@@ -356,52 +357,51 @@ class TestWithPi(KvBase):
         c = self.interrupted(self.make_cleanup_task())
         self.llama.status = 500
         self.fake("ok", {"CLEANUP.md": GOOD_CLEANUP})
-        c = run_task(c, self.cfg, pi_cmd=FAKE_PI)
+        c = run_task(c, self.cfg, harness_cmd=FAKE_HARNESS)
         self.assertEqual(c.state, State.DONE, c.outcome)
         self.assertEqual(len(self.events("kv_restore_failed")), 1)
 
     def test_slow_stop_keeps_the_checkpoint_and_a_failed_attempt_deletes_it(self):
         c = self.make_cleanup_task()
         self.cfg.min_generation_tps, self.cfg.slow_window_s = 5.0, 1.0
-        self.fake("crawl", PI_FAKE_CRAWL=json.dumps({"every_s": 0.5}))
-        c = run_task(c, self.cfg, pi_cmd=FAKE_PI, stop_interval=0.1)
+        self.fake("crawl", HARNESS_FAKE_CRAWL=json.dumps({"every_s": 0.5}))
+        c = run_task(c, self.cfg, harness_cmd=FAKE_HARNESS, stop_interval=0.1)
         self.assertIn("Model too slow", c.outcome)
         self.assertEqual(self.files(), [f"{c.id}.bin"])
         self.fake("ok")                                                     # resumes, writes nothing: check fails
-        c = run_task(c, self.cfg, pi_cmd=FAKE_PI)
+        c = run_task(c, self.cfg, harness_cmd=FAKE_HARNESS)
         self.assertEqual((c.state, c.attempts), (State.QUEUED, 1), c.outcome)
         self.assertIn("restore", self.llama.actions())
         self.assertEqual(self.files(), [])                                  # the retry is a new conversation
 
     def test_no_restore_without_the_session_or_when_only_the_check_is_left(self):
         c = self.interrupted(self.make_cleanup_task())
-        for f in pi.sessions_dir(self.cfg, c.id).glob("*.jsonl"):
-            f.unlink()                                                      # session lost: original prompt again
+        shutil.rmtree(harness.sessions_dir(self.cfg, c.id))                 # session lost: original prompt again
         self.fake("ok", {"CLEANUP.md": GOOD_CLEANUP})
-        c = run_task(c, self.cfg, pi_cmd=FAKE_PI)
+        c = run_task(c, self.cfg, harness_cmd=FAKE_HARNESS)
         self.assertEqual(c.state, State.DONE, c.outcome)
         self.assertNotIn("restore", self.llama.actions())
         self.assertEqual(self.files(), [])
-        # pi finished, the user came back before the check: the checkpoint is of no use any more
+        # the harness finished, the user came back before the check: the checkpoint is of no use any more
         c = self.make_cleanup_task()
-        self.fake("crawl", PI_FAKE_CRAWL=json.dumps({"deltas": 20, "every_s": 0.05}))
+        self.fake("crawl", HARNESS_FAKE_CRAWL=json.dumps({"deltas": 20, "every_s": 0.05}))
         existed, back = [], {"now": False}
 
-        def remove(cfg, task):               # 1st call: new attempt. 2nd: pi has ended, and the user is "back"
+        def remove(cfg, task):               # 1st call: new attempt. 2nd: the harness has ended, and the user is "back"
             existed.append(self.files())
             back["now"] = len(existed) >= 2
             original_remove(cfg, task)
         with unittest.mock.patch.object(kv, "remove", side_effect=remove):
-            c = run_task(c, self.cfg, pi_cmd=FAKE_PI, stop_interval=0.1, should_stop=lambda: back["now"])
+            c = run_task(c, self.cfg, harness_cmd=FAKE_HARNESS, stop_interval=0.1, should_stop=lambda: back["now"])
         self.assertIn("only the check will run", c.outcome)
         self.assertEqual(resume.read(self.cfg.data_dir, c.id).phase, "check")
-        self.assertIn([f"{c.id}.bin"], existed)                             # there was one, saved while pi worked
+        self.assertIn([f"{c.id}.bin"], existed)                             # there was one, saved while the harness worked
         self.assertEqual(self.files(), [])                                  # gone, though the record is kept
         before = len(self.llama.requests)
-        self.fake("error")                                                  # pi must not run again
-        c = run_task(c, self.cfg, pi_cmd=FAKE_PI)
+        self.fake("error")                                                  # the harness must not run again
+        c = run_task(c, self.cfg, harness_cmd=FAKE_HARNESS)
         self.assertEqual(c.attempts, 1)                                     # only the check ran (and failed:
-        self.assertIn("CLEANUP.md was not created", c.outcome)              # this fake pi wrote no result)
+        self.assertIn("CLEANUP.md was not created", c.outcome)              # this fake harness wrote no result)
         self.assertEqual(len(self.llama.requests), before)                  # and nothing is restored
 
 

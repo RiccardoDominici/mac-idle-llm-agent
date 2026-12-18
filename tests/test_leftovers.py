@@ -41,7 +41,7 @@ class TestLeftovers(unittest.TestCase):
 
     def test_dead_or_unreadable_pid(self):
         leftovers.record(self.d, "server", 999999)
-        (self.d / "pid" / "pi.pid").write_text("abc")
+        (self.d / "pid" / "harness.pid").write_text("abc")
         self.assertEqual(leftovers.clean_up(self.d), [])
         self.assertEqual(list((self.d / "pid").glob("*.pid")), [])
 

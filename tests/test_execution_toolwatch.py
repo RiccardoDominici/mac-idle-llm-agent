@@ -1,6 +1,6 @@
 """The time limit of one tool call: the watch (made-up clock, made-up kill) and the choice of the
 processes to kill (made-up process table, recorded signals). No real process is signalled here; the
-real kill is tested in tests/test_execution_pi.py on a command the fake pi starts itself."""
+real kill is tested in tests/test_execution_harness.py on a command the fake harness starts itself."""
 import json
 import signal
 import unittest
@@ -10,11 +10,11 @@ from idle_agent.execution.toolwatch import COMMAND_MAX, ToolWatch, describe
 
 
 def start(ident, name="bash", **args):
-    return json.dumps({"type": "tool_execution_start", "toolCallId": ident, "toolName": name, "args": args})
+    return json.dumps({"type": "tool_start", "id": ident, "tool": name, "args": args})
 
 
 def end(ident, name="bash"):
-    return json.dumps({"type": "tool_execution_end", "toolCallId": ident, "toolName": name, "isError": False})
+    return json.dumps({"type": "tool_end", "id": ident, "tool": name, "error": False})
 
 
 class TestToolWatch(unittest.TestCase):
@@ -32,8 +32,8 @@ class TestToolWatch(unittest.TestCase):
     def test_every_started_call_is_reported(self):
         w = self.watch()
         w.line(start("a", command="ls -la"))
-        w.line(b'{"type": "message_update", "assistantMessageEvent": {"type": "text_delta"}}')
-        w.line("not JSON, with \"tool_execution_ in it")
+        w.line(b'{"type": "delta", "kind": "text"}')
+        w.line("not JSON, with \"tool_ in it")
         w.line(start("b", "read", path="x.md").encode())
         self.assertEqual(self.events, [("tool_call", {"tool": "bash", "command": "ls -la"}),
                                        ("tool_call", {"tool": "read", "command": '{"path": "x.md"}'})])
@@ -58,11 +58,11 @@ class TestToolWatch(unittest.TestCase):
         self.assertEqual(w.poll(100), "")
         self.now[0] = 70
         self.assertEqual(w.poll(100), "")
-        self.assertEqual(self.killed, [100])                      # the pid of pi is all the kill is told
+        self.assertEqual(self.killed, [100])                      # the pid of the harness is all the kill is told
         self.assertEqual(self.events[1], ("tool_call_timeout", {"tool": "bash", "command": "find ~ -name x",
                                                                 "seconds": 61, "limit_s": 60, "killed": 3}))
         self.assertEqual(len(self.events), 2)
-        w.line(end("a"))                                          # pi reported the failed command
+        w.line(end("a"))                                          # the harness reported the failed command
         self.now[0] = 9999
         self.assertEqual(w.poll(100), "")
 
@@ -101,8 +101,8 @@ class TestToolWatch(unittest.TestCase):
         self.assertEqual(describe(None), "null")
 
 
-#  pid ppid pgid: 10 = the agent, 100 = what the agent started (leader of its group), 110 = pi itself
-#  behind a launcher, or a helper of pi; 200 = a shell command of the model; 50 = the model server
+#  pid ppid pgid: 10 = the agent, 100 = what the agent started (leader of its group), 110 = the harness itself
+#  behind a launcher, or a helper of the harness; 200 = a shell command of the model; 50 = the model server
 TABLE = """
    10     1    10
    50    10    50
@@ -120,7 +120,7 @@ garbage line
 class TestToolProcesses(unittest.TestCase):
     def test_only_what_descends_from_pi(self):
         groups, pids = processes.tool_processes(100, TABLE)
-        self.assertEqual(sorted(pids), [200, 201, 202])           # 110 is in pi's own group: it may be pi
+        self.assertEqual(sorted(pids), [200, 201, 202])           # 110 is in the harness's own group: it may be the harness
         self.assertEqual(groups, [200, 202])                      # 300 left its parent but not group 200
 
     def test_nothing_running(self):

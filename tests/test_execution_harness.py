@@ -1,11 +1,14 @@
-"""run_pi with the fake pi, under the real sandbox: counting, loop, time limit, external stop."""
+"""run_harness with the fake harness, under the real sandbox: counting, loop, time limit, external stop."""
 import json
 import os
 import time
 import unittest
+from pathlib import Path
+from unittest import mock
 
-from idle_agent.execution import pi, sandbox
-from tests.execution_helpers import FAKE_PI, HAS_SANDBOX, Base
+from idle_agent.config import Config
+from idle_agent.execution import harness, sandbox
+from tests.execution_helpers import FAKE_HARNESS, HAS_SANDBOX, Base
 
 
 def alive(pid):
@@ -17,18 +20,18 @@ def alive(pid):
 
 
 @unittest.skipUnless(HAS_SANDBOX, "sandbox-exec not available")
-class TestPi(Base):
+class TestHarness(Base):
     def setUp(self):
         super().setUp()
         self.work = self.tmp / "work"
         self.work.mkdir()
-        self.profile = sandbox.write_profile(self.tmp / "p.sb", [self.work, pi.agent_dir(self.cfg),
-                                                                  pi.sessions_dir(self.cfg, "c1")])
+        self.profile = sandbox.write_profile(self.tmp / "p.sb", [self.work, harness.home_dir(self.cfg),
+                                                                  harness.sessions_dir(self.cfg, "c1")])
 
     def launch(self, **kw):
         kw.setdefault("limit_s", 30)
-        return pi.run_pi("c1", "test prompt", self.work, self.cfg, self.profile,
-                            pi_cmd=FAKE_PI, kill_grace=1, **kw)
+        return harness.run_harness("c1", "test prompt", self.work, self.cfg, self.profile,
+                            harness_cmd=FAKE_HARNESS, kill_grace=1, **kw)
 
     def test_finished_counts_steps_and_tokens(self):
         self.fake("ok", {"a.txt": "one", "b/c.txt": "due"})
@@ -37,8 +40,8 @@ class TestPi(Base):
         self.assertEqual((es.tok_in, es.tok_out), (3 * 150, 3 * 20))      # 2 tool calls + final text
         self.assertEqual(es.last_text, "Done.")
         self.assertEqual((self.work / "b/c.txt").read_text(), "due")
-        self.assertEqual(es.log, self.cfg.data_dir / "journal" / "tasks" / "c1" / "pi-1.jsonl")
-        self.assertIn('"agent_settled"', es.log.read_text())
+        self.assertEqual(es.log, self.cfg.data_dir / "journal" / "tasks" / "c1" / "harness-1.jsonl")
+        self.assertIn('"type": "end"', es.log.read_text())
 
     def test_progress_reports_the_generation_speed(self):
         self.fake("ok", {"a.txt": "one"})
@@ -48,41 +51,41 @@ class TestPi(Base):
         self.assertTrue(rates)
         self.assertTrue(all(isinstance(r, float) and r > 0 for r in rates), rates)
 
-    def test_real_pi_command(self):
-        """The fake receives exactly the flags required for the real pi."""
-        spy = self.tmp / "argv.py"
-        spy.write_text("import sys, json, os\nopen('argv.json','w').write(json.dumps([sys.argv[1:], sorted(os.environ)]))\n")
-        pi.run_pi("c1", "PROMPT", self.work, self.cfg, self.profile, limit_s=20, pi_cmd=[FAKE_PI[0], str(spy)])
-        import json
-        argv, env = json.loads((self.work / "argv.json").read_text())
-        self.assertEqual(argv[:10], ["-p", "--mode", "json", "-nc", "-ne", "-ns", "-np",
-                                     "--no-mcp", "--no-approve", "--no-themes"])
-        self.assertEqual(argv[10:], ["--thinking", "off", "--model", "local/local-model", "--session-dir",
-                                     str(pi.sessions_dir(self.cfg, "c1")), "PROMPT"])
-        self.assertIn("PI_CODING_AGENT_DIR", env)
-        allowed = {"PATH", "HOME", "LANG", "TMPDIR", "__CF_USER_TEXT_ENCODING", "LC_CTYPE"}
-        self.assertFalse([k for k in env if not k.startswith("PI_") and k not in allowed], env)
+    def test_command_request_and_environment(self):
+        """What the real runner gets: the request on stdin, a clean environment, no arguments."""
+        spy = self.tmp / "spy.py"
+        spy.write_text("import sys, json, os\nopen('seen.json','w').write(json.dumps("
+                       "[sys.argv[1:], json.load(sys.stdin), sorted(os.environ)]))\n")
+        harness.run_harness("c1", "PROMPT \u00e8", self.work, self.cfg, self.profile, limit_s=20,
+                            harness_cmd=[FAKE_HARNESS[0], str(spy)], session="1234", env_extra={"GOPATH": "/x"})
+        argv, request, env = json.loads((self.work / "seen.json").read_text())
+        self.assertEqual(argv, [])
+        self.assertEqual(request, harness.request(self.cfg, "c1", "PROMPT \u00e8", self.work, "1234"))
+        allowed = {"PATH", "HOME", "LANG", "TMPDIR", "__CF_USER_TEXT_ENCODING", "LC_CTYPE", "GOPATH"}
+        self.assertFalse([k for k in env if not k.startswith("HARNESS_") and k not in allowed], env)
 
-    def test_thinking_level_is_passed_and_marks_a_reasoning_model(self):
-        import dataclasses, json
-        spy = self.tmp / "argv.py"
-        spy.write_text("import sys, json\nopen('argv.json','w').write(json.dumps(sys.argv[1:]))\n")
-        cfg = dataclasses.replace(self.cfg, model=dataclasses.replace(self.cfg.model, thinking="high"))
-        pi.run_pi("c1", "PROMPT", self.work, cfg, self.profile, limit_s=20, pi_cmd=[FAKE_PI[0], str(spy)])
-        argv = json.loads((self.work / "argv.json").read_text())
-        self.assertEqual(argv[argv.index("--thinking") + 1], "high")
-        self.assertTrue(pi.models_json(cfg)["providers"]["local"]["models"][0]["reasoning"])
-        self.assertEqual(pi.settings_json(cfg)["defaultThinkingLevel"], "high")
-        self.assertFalse(pi.models_json(self.cfg)["providers"]["local"]["models"][0]["reasoning"])
+    def test_default_command_is_isolated_python_with_the_runner(self):
+        with mock.patch.dict(os.environ):
+            os.environ.pop("IDLE_AGENT_HARNESS_CMD", None)
+            self.assertEqual(harness.harness_command(self.cfg), [
+                str(self.cfg.data_dir / "openhands/venv/bin/python"), "-I", str(harness.RUNNER)])
+        self.assertTrue(harness.RUNNER.is_file())
+        self.assertRegex(harness.sdk_version(), r"^\d+\.\d+\.\d+$")
+
+    def test_the_sdk_environment_is_not_writable_for_the_model(self):
+        cfg = Config(data_dir=Path("/Users/someone/data"))
+        profile = sandbox.write_profile(self.tmp / "real.sb", [harness.home_dir(cfg), harness.sessions_dir(cfg, "c1")])
+        self.assertTrue(sandbox.can_write(profile, harness.home_dir(cfg)))
+        self.assertFalse(sandbox.can_write(profile, harness.venv_python(cfg).parents[1]))
 
     def test_environment_without_secrets(self):
         from unittest import mock
         from idle_agent.execution.processes import clean_env
-        with mock.patch.dict(os.environ, {"NOTION_TOKEN": "x", "ANTHROPIC_API_KEY": "y", "PI_FOO": "z"}):
+        with mock.patch.dict(os.environ, {"NOTION_TOKEN": "x", "ANTHROPIC_API_KEY": "y", "HARNESS_FOO": "z"}):
             env = clean_env()
         self.assertNotIn("NOTION_TOKEN", env)
         self.assertNotIn("ANTHROPIC_API_KEY", env)
-        self.assertEqual(env["PI_FOO"], "z")
+        self.assertEqual(env["HARNESS_FOO"], "z")
 
     def test_loop_in_a_row_killed(self):
         self.fake("loop")
@@ -101,16 +104,16 @@ class TestPi(Base):
 
     def test_time_limit_kills_the_children_too(self):
         pidfile = self.work / "pid"
-        self.fake("slow", PI_FAKE_PID=str(pidfile))
+        self.fake("slow", HARNESS_FAKE_PID=str(pidfile))
         es = self.launch(limit_s=1.5)
         self.assertEqual(es.end_reason, "time")
         self.assertLess(es.seconds, 8)
         time.sleep(0.2)
-        self.assertFalse(alive(int(pidfile.read_text())), "pi's child survived")
+        self.assertFalse(alive(int(pidfile.read_text())), "the harness's child survived")
 
     def test_external_stop(self):
         pidfile = self.work / "pid"
-        self.fake("slow", PI_FAKE_PID=str(pidfile))
+        self.fake("slow", HARNESS_FAKE_PID=str(pidfile))
         calls = []
 
         def should_stop():
@@ -125,27 +128,27 @@ class TestPi(Base):
         time.sleep(0.2)
         self.assertFalse(alive(int(pidfile.read_text())))
 
-    def test_a_tool_call_over_its_limit_is_killed_and_pi_goes_on(self):
+    def test_a_tool_call_over_its_limit_is_killed_and_the_harness_goes_on(self):
         pidfile = self.work / "pid"
-        self.fake("hang", {"a.txt": "written after the failed command"}, PI_FAKE_PID=str(pidfile))
+        self.fake("hang", {"a.txt": "written after the failed command"}, HARNESS_FAKE_PID=str(pidfile))
         self.cfg.tool_call_max_min = 0.5 / 60
         events = []
         es = self.launch(on_event=lambda name, **f: events.append((name, f)))
-        self.assertEqual((es.end_reason, es.rc), ("finished", 0), es.detail)        # pi itself was not touched
+        self.assertEqual((es.end_reason, es.rc), ("finished", 0), es.detail)        # the harness itself was not touched
         self.assertLess(es.seconds, 10)
         self.assertFalse(alive(int(pidfile.read_text())), "the command survived")
         self.assertFalse((self.work / "after-the-kill").exists(), "the shell went on to the next command")
         self.assertEqual((self.work / "a.txt").read_text(), "written after the failed command")
         names = [n for n, _ in events]
         self.assertEqual(names, ["tool_call", "tool_call_timeout", "tool_call"])
-        self.assertEqual(events[0][1], {"tool": "bash", "command": "sleep 300; touch after-the-kill"})
+        self.assertEqual(events[0][1], {"tool": "terminal", "command": "sleep 300; touch after-the-kill"})
         timeout = events[1][1]
-        self.assertEqual((timeout["tool"], timeout["command"]), ("bash", "sleep 300; touch after-the-kill"))
+        self.assertEqual((timeout["tool"], timeout["command"]), ("terminal", "sleep 300; touch after-the-kill"))
         self.assertGreaterEqual(timeout["killed"], 2)                              # the shell and its sleep
 
     def test_no_limit_leaves_a_long_tool_call_alone(self):
         pidfile = self.work / "pid"
-        self.fake("hang", PI_FAKE_PID=str(pidfile))
+        self.fake("hang", HARNESS_FAKE_PID=str(pidfile))
         self.cfg.tool_call_max_min = 0
         es = self.launch(limit_s=1.5)
         self.assertEqual(es.end_reason, "time")
@@ -156,16 +159,16 @@ class TestPi(Base):
         events = []
         es = self.launch(on_event=lambda name, **f: events.append((name, f)), tool_give_up_s=0.5)
         self.assertEqual(es.end_reason, "tool")
-        self.assertIn("the read call", es.detail)
+        self.assertIn("the file_editor call", es.detail)
         self.assertIn("did not end", es.detail)
         self.assertLess(es.seconds, 10)
         self.assertEqual([(n, f.get("killed")) for n, f in events], [("tool_call", None), ("tool_call_timeout", 0)])
 
     def crawl(self, **how):
-        self.fake("crawl", PI_FAKE_CRAWL=json.dumps(how))
+        self.fake("crawl", HARNESS_FAKE_CRAWL=json.dumps(how))
         self.cfg.min_generation_tps, self.cfg.slow_window_s = 5.0, 1.0
 
-    def test_slow_generation_stops_pi(self):
+    def test_slow_generation_stops_the_harness(self):
         self.crawl(every_s=0.5)                                   # 2 deltas per second, 5 wanted
         es = self.launch()
         self.assertEqual(es.end_reason, "slow", es.detail)
@@ -189,19 +192,10 @@ class TestPi(Base):
         self.assertEqual(es.end_reason, "error")
         self.assertIn("ECONNREFUSED", es.detail)
 
-    def test_pi_dying_without_finishing(self):
+    def test_dying_without_finishing(self):
         self.fake("silent")
         es = self.launch()
         self.assertEqual((es.end_reason, es.rc), ("error", 3))
-
-    def test_private_agent_dir_without_auth(self):
-        dest = pi.prepare_agent_dir(self.cfg)
-        self.assertEqual(sorted(p.name for p in dest.iterdir()), ["models.json", "settings.json"])
-        # written from the config alone: a stale or hand-edited file is replaced at the next run
-        (dest / "models.json").write_text("{}")
-        (dest / "auth.json").write_text("{}")
-        pi.prepare_agent_dir(self.cfg)
-        self.assertEqual(json.loads((dest / "models.json").read_text()), pi.models_json(self.cfg))
 
 
 if __name__ == "__main__":

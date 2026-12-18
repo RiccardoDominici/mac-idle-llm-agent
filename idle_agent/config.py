@@ -20,7 +20,7 @@ APP_NAME = "mac-idle-llm-agent"
 # what install.sh installs (the LaunchAgent templates in launchd/ are named after these labels)
 LAUNCHD_LABELS = ("io.github.mac-idle-llm-agent.agent", "io.github.mac-idle-llm-agent.app")
 APP_BUNDLE = "IdleAgent.app"
-TOOL_RESULT_TOKENS = 13000      # pi truncates one tool result at 50 KB, about 13K tokens
+TOOL_RESULT_TOKENS = 10000      # the harness cuts one tool result at 30,000 characters: 10K tokens at worst
 
 
 class ConfigError(ValueError):
@@ -45,6 +45,17 @@ def read_file(path: Path | None = None) -> dict:
         raise ConfigError(f"{f} is not valid JSON: {e}") from e
     if not isinstance(data, dict):
         raise ConfigError(f"{f}: the configuration must be a JSON object")
+    return without_old_keys(data)
+
+
+def without_old_keys(data: dict) -> dict:
+    """The same configuration with the keys of the pi harness (used until December 2026) renamed or dropped, so
+    that an existing file keeps working. The file itself changes only when the app next saves it."""
+    data = {k: v for k, v in data.items() if k != "compaction_keep_recent"}
+    model = data.get("model")
+    if isinstance(model, dict):
+        model = {("model_id" if k == "pi_model_id" and "model_id" not in model else k): v for k, v in model.items()}
+        data["model"] = {k: v for k, v in model.items() if k not in ("pi_provider", "pi_model_id", "pi_model_name")}
     return data
 
 
@@ -53,13 +64,11 @@ THINKING_LEVELS = ("off", "minimal", "low", "medium", "high", "xhigh")
 
 @dataclasses.dataclass
 class ModelConfig:
-    """The local model: how to start its server and how pi reaches it."""
+    """The local model: how to start its server and how the harness reaches it."""
     server_cmd: list = dataclasses.field(default_factory=list)   # argv of the model server; empty = not configured
     server_url: str = "http://127.0.0.1:8099"                    # must answer GET /health and serve /v1
     start_timeout_s: float = 900
-    pi_provider: str = "local"                                   # provider id written in pi's models.json
-    pi_model_id: str = "local-model"                             # model id sent to the server
-    pi_model_name: str = ""                                      # display name, optional
+    model_id: str = "local-model"                                # model id sent to the server
     context_window: int = 65536
     max_tokens: int = 4096
     sampling: dict = dataclasses.field(default_factory=dict)     # e.g. {"temperature": 0.7}; merged in every request
@@ -69,9 +78,8 @@ class ModelConfig:
     kv_save_interval_s: float = 300     # least seconds between two saves
     kv_min_new_tokens: int = 8000       # ...and only when the conversation grew by this many tokens
     kv_max_disk_mb: int = 8000          # no save that would take the checkpoint folder above this
-    # pi's thinking level: "off" or minimal | low | medium | high | xhigh. Not "off" also marks the model as
-    # a reasoning model in pi's models.json, so pi sends `reasoning_effort` with each request. The server
-    # must allow thinking too (llama-server: `--reasoning on`, optionally `--reasoning-budget N`).
+    # thinking level: "off" or minimal | low | medium | high | xhigh. Anything but "off" is sent as
+    # `reasoning_effort` with each request. The server must allow thinking too (llama-server: `--reasoning on`, optionally `--reasoning-budget N`).
     thinking: str = "off"
 
     def __post_init__(self) -> None:
@@ -86,11 +94,6 @@ class ModelConfig:
     def port(self) -> int:
         u = urlsplit(self.server_url)
         return u.port or (443 if u.scheme == "https" else 80)
-
-    @property
-    def pi_model(self) -> str:
-        """What goes after pi's --model flag."""
-        return f"{self.pi_provider}/{self.pi_model_id}"
 
 
 @dataclasses.dataclass
@@ -136,7 +139,7 @@ class Config:
     # execution
     task_limit_min: int = 0     # 0 = no time limit: a task may take the whole night (loops are still stopped)
     # one tool call (a shell command of the model) running longer than this many minutes has its processes
-    # killed; pi and the task go on. 0 = no limit
+    # killed; the harness and the task go on. 0 = no limit
     tool_call_max_min: int = 20
     loop_in_a_row: int = 3
     loop_total: int = 5
@@ -149,10 +152,9 @@ class Config:
     freeze_apps: bool = False          # SIGSTOP the user's GUI apps for the working session, SIGCONT after
     freeze_never: list = dataclasses.field(default_factory=list)   # patterns added to the built-in never-freeze list
     freeze_also: list = dataclasses.field(default_factory=list)    # menu bar / background apps to freeze as well
-    # automatic compaction of pi (docs/design.md §5-bis), written in pi's private settings.json.
-    # None = derived from the model's context window, see compaction().
+    # automatic compaction of the conversation (docs/design.md §5-bis): starts when fewer tokens than this
+    # are free. None = derived from the model's context window, see compaction_reserve_tokens().
     compaction_reserve: int | None = None
-    compaction_keep_recent: int | None = None
     # proactive tasks
     # entries of the two lists are paths or glob patterns (idle_agent/sources.py), expanded every night;
     # each source gets one task a week at most, the one checked longest ago first
@@ -182,24 +184,26 @@ class Config:
             return self.night_start <= hour < self.night_end
         return hour >= self.night_start or hour < self.night_end
 
-    def compaction(self) -> tuple[int, int]:
-        """(reserveTokens, keepRecentTokens) for pi. Compaction starts when fewer than `reserve` tokens
-        are free; after that point one more answer (max_tokens) and one tool result (~13K tokens) must
-        still fit, so reserve should be at least max_tokens + 13000. Unless set explicitly:
-        reserve = 30% of the context window, keep_recent = 15%."""
-        ctx = self.model.context_window
-        reserve = self.compaction_reserve if self.compaction_reserve is not None else round(0.3 * ctx)
-        keep = self.compaction_keep_recent if self.compaction_keep_recent is not None else round(0.15 * ctx)
-        return reserve, keep
+    def compaction_reserve_tokens(self) -> int:
+        """Compaction starts when fewer than this many tokens of the context window are free. After that
+        point one more answer (max_tokens) and one tool result (~10K tokens) must still fit, so it should
+        be at least max_tokens + 10000. Unless set explicitly: 30% of the context window."""
+        if self.compaction_reserve is not None:
+            return self.compaction_reserve
+        return round(0.3 * self.model.context_window)
+
+    def compact_at(self) -> int:
+        """Size of the conversation, in tokens, above which the harness compacts it (to about half of this)."""
+        return max(1, self.model.context_window - self.compaction_reserve_tokens())
 
     def compaction_warning(self) -> str:
         """Non-empty when the reserve does not leave room for one answer plus one tool result."""
-        reserve, _ = self.compaction()
+        reserve = self.compaction_reserve_tokens()
         needed = self.model.max_tokens + TOOL_RESULT_TOKENS
         if reserve < needed:
             return (f"compaction reserve {reserve} is below max_tokens + {TOOL_RESULT_TOKENS} = {needed}: "
                     f"with a context window of {self.model.context_window} a long tool result may overflow "
-                    f"the context before pi compacts")
+                    f"the context before the harness compacts")
         return ""
 
     # ------------------------------------------------------------------ loading

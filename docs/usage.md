@@ -172,7 +172,7 @@ do.
 
 ### `idle-agent doctor`
 
-Checks Python, the configuration file, `pi`, `sandbox-exec`, the model server command and port, the
+Checks Python, the configuration file, the OpenHands SDK (the harness), `sandbox-exec`, the model server command and port, the
 compaction thresholds, Notion (token, queue schema, report columns) when configured, app freezing
 (it fails when processes are recorded as frozen while the agent is idle), the menu bar
 app and the two LaunchAgents. Exit status 0 when everything passes, 1 otherwise. It never starts the
@@ -300,7 +300,7 @@ same command, the same call may come back 60 times in all before it counts as a 
 other types, 12 for `tests`); three identical calls in a row still stop it. 
 
 **A failed check does not throw the work away.** When an attempt ends without passing the check
-(no `REPORT.md` yet, stopped as a loop, a pi error) and the task is retried, the next attempt
+(no `REPORT.md` yet, stopped as a loop, a harness error) and the task is retried, the next attempt
 **continues in the same workspace**: no new copy, no `work-2`. It gets a new conversation (the old
 one may be what went wrong, or close to the context limit) whose prompt starts by saying that a
 previous attempt worked in this folder, why it did not pass, and to continue from what is there and
@@ -404,7 +404,7 @@ working copy); the model did not change the source. For a single file only that 
 not the project around it.
 
 The notes are yours and you go on editing them while a task waits (an attempt can be interrupted and
-resumed over days), so the comparison follows the runs of pi: the source is snapshotted when each
+resumed over days), so the comparison follows the runs of the harness: the source is snapshotted when each
 run starts and when it ends. A change **between** the runs was not made by the model and never
 fails the check. A change **during** a run fails it (`the notes were modified: …`) only where the
 sandbox would let the model write the source, that is under the temporary folders; anywhere else the
@@ -537,7 +537,7 @@ source gets its turn and the rotation simply takes longer than a week.
  cancel      ▼                                 │
    │      Running ── interrupted ──────────────┤ (not an attempt; resumes)
    ▼         │                                 │
-Cancelled    │ pi ended, the check ran         │
+Cancelled    │ the harness ended, the check ran │
              ├── check failed, attempts left ──┘ (new copy, new session;
              │                                    generic: same copy, new session)
              ├── check failed, no attempts left ──► Failed
@@ -556,7 +556,7 @@ Cancelled    │ pi ended, the check ran         │
 **Order.** Tasks that are not proactive first; then by priority (high, normal, low); then the oldest.
 
 **Attempts.** One attempt is everything from "working copy prepared" to "check done". The check runs
-however pi ended: normally, at the time limit, stopped as a loop, or with an error. So a model that
+however the harness ended: normally, at the time limit, stopped as a loop, or with an error. So a model that
 wrote a good result and then looped still passes, and the outcome notes the abnormal ending. When
 the check fails the task goes back to `Queued` and the next attempt starts from a **fresh copy and a
 fresh conversation**; after `max_attempts` (default 2) it is `Failed`. Exception: a `generic` task
@@ -565,13 +565,13 @@ why the check failed (see [`generic`](#generic)).
 
 **Tasks that cannot start** (the folder does not exist, it is not a git repository, the repository
 has no commits or has a merge or rebase in progress, the instructions are empty) fail at once with
-the reason; pi is not run for them.
+the reason; the harness is not run for them.
 
 **Interruptions are not attempts.** When you come back, press **Stop working**, the swap limit is
 exceeded, the model becomes too slow (under `min_generation_tps` tokens per second: a sign of memory
 pressure), the agent crashes or the Mac reboots, the task goes back to `Queued` with its attempts
 unchanged, and the next run **resumes**: the same working copy with the files already written, the
-same pi conversation (pi reloads it and is told to continue from where it left off), and the time
+same conversation (the SDK reloads it from its saved files, and the model is told to continue from where it left off), and the time
 limit reduced by the time already spent, but never less than a third of the limit or 5 minutes (whichever is larger, capped at the limit): a resumed run must re-read its conversation first. With llama.cpp the model's
 state is restored from a checkpoint saved as the conversation grows, so it does not have to read the whole
 conversation again ([configuration.md](configuration.md#kv-checkpoints)). If the model had finished and
@@ -686,8 +686,8 @@ Everything the agent does is written to `<data_dir>/journal/`
 |---|---|
 | `YYYY-MM-DD.jsonl` | one JSON event per line: `{"time": "…", "event": "…", …}` |
 | `tasks/<id>/prompt-N.txt` | the prompt of attempt N (`prompt-N-resume-K.txt` for a resume) |
-| `tasks/<id>/pi-N.jsonl`, `pi-N.err` | pi's complete JSON stream and its stderr, one file per run |
-| `tasks/<id>/check-N.txt` | how pi ended and what the check said for attempt N |
+| `tasks/<id>/harness-N.jsonl`, `harness-N.err` | the harness's complete JSON event stream and its stderr, one file per run |
+| `tasks/<id>/check-N.txt` | how the harness ended and what the check said for attempt N |
 | `tasks/reports/YYYY-MM-DD.md` | the morning reports |
 | `server/YYYY-MM-DD.log` | the model server's output |
 | `agent.log` | the Python log (warnings, Notion sync problems) |
@@ -712,15 +712,15 @@ The main events:
 | `guard` | a guard decision: `can_start`, the reasons, the sensor values. Written when the decision changes and every 30 minutes |
 | `model_start`, `model_loaded` (seconds, swap at that point: the baseline of `swap_growth_max_mb`), `model_start_failed` (seconds, `reason`: the stop seen during the load, or a pointer to the server log), `model_stopping`, `model_stopped` | the model server |
 | `task_taken`, `task_finished` | a task started; a task ended, with its new state, outcome and result |
-| `check` | the automatic check: passed or not, why, how pi ended, steps, tokens, seconds |
+| `check` | the automatic check: passed or not, why, how the harness ended, steps, tokens, seconds |
 | `resume` | an interrupted attempt is being resumed |
-| `continuation` | a `generic` attempt starts in the workspace of the previous one, which failed its check: the `attempt` number, the `work` folder, the new pi `session`, the `reason` given to the model |
+| `continuation` | a `generic` attempt starts in the workspace of the previous one, which failed its check: the `attempt` number, the `work` folder, the new `session`, the `reason` given to the model |
 | `kv_saved`, `kv_save_failed`, `kv_save_skipped` | a KV checkpoint of the running task was written (tokens, MB, seconds including the wait for the model to finish its answer, `write_ms` for the save alone); the save failed and was ignored; it was skipped because of `model.kv_max_disk_mb` |
-| `kv_restored`, `kv_restore_failed` | on resume, the checkpoint was loaded back into the server (tokens, seconds); or could not be, and pi reads the conversation again |
+| `kv_restored`, `kv_restore_failed` | on resume, the checkpoint was loaded back into the server (tokens, seconds); or could not be, and the harness reads the conversation again |
 | `kv_removed` | checkpoints of tasks that will not resume were deleted (at startup and before a model start) |
-| `compaction` | pi compacted the conversation during the run |
+| `compaction` | the harness compacted the conversation during the run |
 | `tool_call` | the model started a tool call: the tool and the (shortened) command. A call that hangs is the last of these |
-| `tool_call_timeout` | a tool call ran for longer than `tool_call_max_min`: the tool, the command, the seconds, and how many processes were killed (`killed`; 0 = it runs inside pi, which is ended five minutes later if the call is still there) |
+| `tool_call_timeout` | a tool call ran for longer than `tool_call_max_min`: the tool, the command, the seconds, and how many processes were killed (`killed`; 0 = it runs inside the harness, which is ended five minutes later if the call is still there) |
 | `stop_detected` | the moment the stop was seen (the model server gets SIGTERM right then), with the reason taken from the very reading that triggered it |
 | `interruption` | work was stopped, with the reason (user back, `STOP_NOW`, swap too high, slow generation). A swap reason gives the reading, and for a growth stop how much it grew since the model loaded |
 | `slow_generation` | a task was stopped and requeued because the model wrote fewer than `min_generation_tps` tokens per second (measured rate, window) |

@@ -6,22 +6,22 @@ links are missing. Report only: the notes are never modified, by the model or by
 per note) or ONE Markdown file (a project's AGENTS.md or CLAUDE.md). With a single note there is
 nothing to merge, so "To merge" may say "none" and an empty proposal is a valid answer.
 
-Before pi runs, `prompt()` (the only hook the executor calls before pi) does three things itself:
+Before the harness runs, `prompt()` (the only hook the executor calls before the harness) does three things itself:
 1. fact-checks the notes (tasks/factcheck.py: paths, links, commands, age; deterministic, offline);
 2. writes the results as FACTCHECK.md in the working copy, for the model to read, and as
-   `<work>.factcheck.json` NEXT TO the working copy, where the sandbox does not let pi write;
+   `<work>.factcheck.json` NEXT TO the working copy, where the sandbox does not let the harness write;
 3. takes a snapshot of the source, stored next to the working copy too (`<work>.snapshot.json`).
 
 The notes belong to the user, who goes on editing them (by hand or through other tools) while a
 task waits in the queue: an attempt can be interrupted and resumed for days. Only a change made
-WHILE THE MODEL WORKS can be the model's. So the snapshot follows the runs of pi: `before_run` and
-`after_run` (called by the executor around every run of pi, resumes included) compare the source
+WHILE THE MODEL WORKS can be the model's. So the snapshot follows the runs of the harness: `before_run` and
+`after_run` (called by the executor around every run of the harness, resumes included) compare the source
 with the snapshot, file what changed under "between the runs" or "during a run", and replace the
 snapshot. The record also says whether a run is open, so that a run the agent did not survive
 (no `after_run`) counts as "during". The check does the same comparison once more (changes after
 the last run are "between").
 - Changed between the runs: never a failure. It was not the model.
-- Changed during a run: a failure only if the sandbox profile of the task lets pi write the source
+- Changed during a run: a failure only if the sandbox profile of the task lets the harness write the source
   (`sandbox.can_write`, which says yes when it cannot tell). For a real folder of notes it does
   not: writes outside the working copy are denied, so that change is someone else's as well, and
   failing would burn an attempt of a long task for nothing. The profile does allow the temporary
@@ -45,8 +45,8 @@ Check (deterministic):
 6. every note with a FAILED claim (missing path, broken link, missing command) has an item under
    "Possibly outdated" that names the note and quotes the failing claim;
 7. "Fact check" gives the numbers of checked and failed claims, equal to the ones our code counted;
-8. the source was not changed by the model (see above: byte-for-byte equal across every run of pi,
-   wherever the sandbox would have let pi write it).
+8. the source was not changed by the model (see above: byte-for-byte equal across every run of the harness,
+   wherever the sandbox would have let the harness write it).
 
 No snapshot or no saved fact check → the check fails (never "pass because we could not compare").
 """
@@ -282,13 +282,13 @@ class Memory(TaskHandler):
         (Path(work) / factcheck.REPORT_FILE).write_text(factcheck.report(claims, days), encoding="utf-8")
         factcheck_file(work).write_text(json.dumps(factcheck.to_json(claims), ensure_ascii=False))
         # a new fact check: what changed between the runs so far is in it. What changed DURING a run
-        # stays on the record (pi can be started with the full prompt again in the same working copy)
+        # stays on the record (the harness can be started with the full prompt again in the same working copy)
         current, old = snapshot(p), read_watch(work)
         write_watch(work, Watch(current, during=old.seen(current, False).during if old else []))
         return claims
 
     def _look(self, c: Task, work: Path, running: bool) -> None:
-        """Bring the record up to date at the start or the end of a run of pi. Without a record there
+        """Bring the record up to date at the start or the end of a run of the harness. Without a record there
         is nothing to update (the check will fail for that); a source that cannot be read leaves the
         record as it is, so that whatever changed is still filed by the next look."""
         watch = read_watch(work)

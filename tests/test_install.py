@@ -24,6 +24,7 @@ class TestInstall(unittest.TestCase):
         (stubs / "launchctl").chmod(0o755)
         self.env = {"HOME": str(self.home), "PATH": f"{stubs}:/usr/bin:/bin:/usr/sbin:/sbin",
                     "PYTHON": sys.executable, "IDLE_AGENT_SKIP_APP": "1",
+                    "IDLE_AGENT_SKIP_HARNESS": "1",              # no 500 MB download in a test
                     # never the real /Applications: the default when it is writable
                     "IDLE_AGENT_APP_DIR": str(self.home / "Applications")}
 
@@ -110,6 +111,42 @@ class TestInstall(unittest.TestCase):
         self.assertIn("not Python 3.10 or newer", r.stderr)
         self.assertFalse((self.home / ".local/bin/idle-agent").exists())
         self.assertFalse(self.calls.exists())                           # nothing was loaded
+
+    def fake_uv(self, rc=0):
+        uv = self.home / "stubs" / "uv"
+        uv.write_text(f'''#!/bin/bash
+echo "$*" >> "{self.home}/uv.calls"
+if [ "$1" = venv ]; then mkdir -p "${{@: -1}}/bin"; printf '#!/bin/sh\\n' > "${{@: -1}}/bin/python"; chmod +x "${{@: -1}}/bin/python"; fi
+if [ "$1" = pip ]; then exit {rc}; fi
+''')
+        uv.chmod(0o755)
+
+    def uv_calls(self):
+        f = self.home / "uv.calls"
+        return f.read_text().splitlines() if f.exists() else []
+
+    def test_the_sdk_is_installed_once_and_again_when_the_requirements_change(self):
+        self.fake_uv()
+        venv = self.home / ".local/share/mac-idle-llm-agent/openhands/venv"
+        self.assertEqual(self.install(IDLE_AGENT_SKIP_HARNESS="").returncode, 0)
+        self.assertEqual(len(self.uv_calls()), 2)
+        self.assertIn(f"--python 3.12 {venv}", self.uv_calls()[0])
+        self.assertIn(str(ROOT / "idle_agent/runner/requirements.txt"), self.uv_calls()[1])
+        r = self.install(IDLE_AGENT_SKIP_HARNESS="")
+        self.assertIn("up to date", r.stdout)
+        self.assertEqual(len(self.uv_calls()), 2)
+        (venv / "installed-requirements.txt").write_text("openhands-sdk==0.0.1\n")
+        self.assertEqual(self.install(IDLE_AGENT_SKIP_HARNESS="").returncode, 0)
+        self.assertEqual(len(self.uv_calls()), 4)
+
+    def test_a_failed_sdk_installation_loads_nothing_and_is_tried_again(self):
+        self.fake_uv(rc=1)
+        r = self.install(IDLE_AGENT_SKIP_HARNESS="")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("nothing was loaded", r.stderr)
+        self.assertFalse(self.calls.exists())
+        self.install(IDLE_AGENT_SKIP_HARNESS="")
+        self.assertEqual(len(self.uv_calls()), 4)
 
     def test_labels_match_the_ones_doctor_checks(self):
         from idle_agent.config import LAUNCHD_LABELS

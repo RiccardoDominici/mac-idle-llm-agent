@@ -1,7 +1,7 @@
 """Type "cleanup": report only. The model reads an inventory made by our code and writes CLEANUP.md,
 a prioritised list of clean-up suggestions. It must not change, move or delete anything.
 
-Before pi runs, `prompt` (the only hook the executor calls before pi) does two things itself:
+Before the harness runs, `prompt` (the only hook the executor calls before the harness) does two things itself:
 1. writes INVENTORY.txt in the working copy (see inventory.py: deterministic, no model);
 2. takes a snapshot (path, size, mtime) of every file of the inspected folder, kept in memory and
    in <work_dir>/<id>/<work>.snapshot.json, i.e. outside the directory the model can write.
@@ -12,7 +12,7 @@ Check (deterministic):
    inspected folder; names of git branches listed in the inventory are accepted too;
 3. at least SUGGESTIONS_MIN suggestions: list lines with an existing path (or branch) in backticks
    and a reason of at least REASON_WORDS_MIN words;
-4. the inspected folder is unchanged: a new snapshot equals the one taken before pi (nothing
+4. the inspected folder is unchanged: a new snapshot equals the one taken before the harness (nothing
    deleted, modified or created). The sandbox already forbids writes outside the working copy:
    this is defence in depth. Our own working and data directories are left out of the snapshot,
    otherwise inspecting a folder that contains them would always fail.

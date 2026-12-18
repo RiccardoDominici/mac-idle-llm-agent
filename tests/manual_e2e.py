@@ -5,11 +5,12 @@
 
 Starts the configured model server only if no llama-server is running (otherwise it reuses the one answering on
 cfg.model.server_url and leaves it alone), runs one small "cleanup" task through run_task
-(real pi, real sandbox), prints the result and stops the server it started. Whole run capped at
+(real harness, real sandbox), prints the result and stops the server it started. Whole run capped at
 about 10 minutes; nothing is retried.
 """
 import json
 import os
+import shlex
 import signal
 import subprocess
 import sys
@@ -21,8 +22,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from idle_agent.config import Config                      # noqa: E402
+from idle_agent.execution import harness               # noqa: E402
 from idle_agent.execution.run_task import run_task   # noqa: E402
-from idle_agent.execution.stream import PiStream           # noqa: E402
+from idle_agent.execution.stream import HarnessStream           # noqa: E402
 from idle_agent.model import Task, TaskType              # noqa: E402
 
 TOTAL_LIMIT_S = 540
@@ -56,6 +58,8 @@ def main() -> int:
     # under $HOME like in production: temp dirs are writable in the sandbox anyway and would prove less
     base = Path(tempfile.mkdtemp(prefix=".idle-agent-e2e-", dir=Path.home())).resolve()
     cfg = Config.load()
+    # the installed SDK, whatever the data folder of this test
+    os.environ.setdefault("IDLE_AGENT_HARNESS_CMD", shlex.join(harness.harness_command(cfg)))
     cfg.data_dir, cfg.work_dir = base / "data_dir", base / "working"
     server = None
     try:
@@ -84,9 +88,9 @@ def main() -> int:
                  "Report duplicates, temporary files and open TODOs.", folder=str(folder))
         t1 = time.time()
         c = run_task(c, cfg, should_stop=lambda: time.time() > deadline)
-        f = PiStream()
+        f = HarnessStream()
         task_dir = cfg.data_dir / "journal" / "tasks" / c.id       # everything about a task is in its journal folder
-        logs = sorted(task_dir.glob("pi-*.jsonl"))                  # one per attempt
+        logs = sorted(task_dir.glob("harness-*.jsonl"))                  # one per attempt
         for log in logs:
             with log.open(errors="replace") as lines:
                 for line in lines:
@@ -96,9 +100,9 @@ def main() -> int:
               f"\nlogs: {', '.join(map(str, logs)) or 'none in ' + str(task_dir)}")
         for w in sorted((cfg.work_dir / c.id).glob("work*/CLEANUP.md")):
             print(f"\n----- {w} -----\n{w.read_text(errors='replace')}\n-----")
-        for err in sorted(task_dir.glob("pi-*.err")):
+        for err in sorted(task_dir.glob("harness-*.err")):
             if err.stat().st_size:
-                print(f"pi stderr ({err.name}):", err.read_text(errors="replace")[-800:])
+                print(f"harness stderr ({err.name}):", err.read_text(errors="replace")[-800:])
         print("E2E RESULT:", "OK" if c.state.value == "Done" else "FAILED")
         return 0 if c.state.value == "Done" else 1
     finally:

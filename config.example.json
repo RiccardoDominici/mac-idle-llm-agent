@@ -36,13 +36,11 @@
   "lessons_max_chars": 2000,
 
   "model": {
-    "_comment": "REQUIRED: server_cmd, the full command line of your model server as a list, e.g. [\"llama-server\", \"-m\", \"/path/to/model.gguf\", \"--port\", \"8099\", \"-c\", \"65536\", \"--jinja\"]; it must answer GET /health and serve an OpenAI-compatible API under /v1 at server_url (llama.cpp's llama-server does). context_window must match what the server is started with. sampling is merged into every request, e.g. {\"temperature\": 0.7, \"top_p\": 0.8}. Compaction thresholds are derived from context_window; set compaction_reserve / compaction_keep_recent at the top level to override. kv_resume (llama.cpp only; \"auto\" = on when the executable of server_cmd is called llama-server, true / false force it): the agent adds --slot-save-path <data_dir>/kv to server_cmd, saves the model's KV cache while a task runs (at most every kv_save_interval_s seconds, and only when the conversation has grown by kv_min_new_tokens tokens since the last save) and restores it when the task resumes, so the conversation is not read again from the start; kv_max_disk_mb caps the folder. thinking: pi's thinking level, \"off\" or minimal / low / medium / high / xhigh; when it is not off the server must allow thinking (llama-server: --reasoning on, and --reasoning-budget N caps one answer's thinking).",
+    "_comment": "REQUIRED: server_cmd, the full command line of your model server as a list, e.g. [\"llama-server\", \"-m\", \"/path/to/model.gguf\", \"--port\", \"8099\", \"-c\", \"65536\", \"--jinja\"]; it must answer GET /health and serve an OpenAI-compatible API under /v1 at server_url (llama.cpp's llama-server does). context_window must match what the server is started with. sampling is merged into every request, e.g. {\"temperature\": 0.7, \"top_p\": 0.8}. The compaction threshold is derived from context_window; set compaction_reserve at the top level to override. kv_resume (llama.cpp only; \"auto\" = on when the executable of server_cmd is called llama-server, true / false force it): the agent adds --slot-save-path <data_dir>/kv to server_cmd, saves the model's KV cache while a task runs (at most every kv_save_interval_s seconds, and only when the conversation has grown by kv_min_new_tokens tokens since the last save) and restores it when the task resumes, so the conversation is not read again from the start; kv_max_disk_mb caps the folder. thinking: how much the model thinks, sent as reasoning_effort: \"off\" or minimal / low / medium / high / xhigh; when it is not off the server must allow thinking (llama-server: --reasoning on, and --reasoning-budget N caps one answer's thinking).",
     "server_cmd": [],
     "server_url": "http://127.0.0.1:8099",
     "start_timeout_s": 900,
-    "pi_provider": "local",
-    "pi_model_id": "local-model",
-    "pi_model_name": "",
+    "model_id": "local-model",
     "context_window": 65536,
     "max_tokens": 4096,
     "sampling": {},

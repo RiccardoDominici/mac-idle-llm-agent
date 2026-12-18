@@ -1,5 +1,5 @@
-"""Configuration: sections, validation, derived compaction, and what is generated from it (pi's private
-agent dir, the sandbox port, the Notion client)."""
+"""Configuration: sections, validation, derived compaction, and what is generated from it (the harness's
+request, the sandbox port, the Notion client)."""
 import json
 import os
 import tempfile
@@ -7,8 +7,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from idle_agent.config import Config, ConfigError, ModelConfig
-from idle_agent.execution import pi, sandbox
+from idle_agent.config import Config, ConfigError, ModelConfig, read_file
+from idle_agent.execution import harness, sandbox
 from idle_agent.queue import notion
 from idle_agent.server import ModelServer
 from idle_agent import leftovers
@@ -21,8 +21,8 @@ class TestLoading(unittest.TestCase):
         c = Config()
         self.assertEqual(c.status_file, c.data_dir / "status.json")
         self.assertEqual(c.model.server_cmd, [])                    # no model server is assumed
-        self.assertEqual((c.model.server_url, c.model.pi_model, c.model.port),
-                         ("http://127.0.0.1:8099", "local/local-model", 8099))
+        self.assertEqual((c.model.server_url, c.model.model_id, c.model.port),
+                         ("http://127.0.0.1:8099", "local-model", 8099))
         self.assertEqual((c.notion.data_source_id, c.notion.configured, c.report.notion_data_source_id), ("", False, ""))
         self.assertEqual((c.report.sender, c.output_language), ("mac-idle-llm-agent", "English"))
 
@@ -66,13 +66,13 @@ class TestLoading(unittest.TestCase):
         c = Config.from_dict({
             "_comment": "ignored", "data_dir": "~/d", "idle_min": 10,
             "model": {"_comment": "ignored", "server_cmd": ["srv", "--port", "9000"], "server_url": "http://localhost:9000",
-                      "pi_provider": "box", "pi_model_id": "m1", "context_window": 32768, "sampling": {"temperature": 0.2}},
+                      "model_id": "m1", "context_window": 32768, "sampling": {"temperature": 0.2}},
             "notion": {"token_file": "~/tok", "database_id": "db", "data_source_id": "ds",
                        "mapping": {"properties": {"title": "Titolo"}}},
             "report": {"notion_data_source_id": "board", "sender": "me", "mapping": {"due": "Due"}}})
         self.assertEqual(c.data_dir, Path.home() / "d")
         self.assertEqual(c.status_file, Path.home() / "d" / "status.json")
-        self.assertEqual((c.idle_min, c.model.port, c.model.pi_model, c.model.context_window), (10, 9000, "box/m1", 32768))
+        self.assertEqual((c.idle_min, c.model.port, c.model.model_id, c.model.context_window), (10, 9000, "m1", 32768))
         self.assertEqual((c.notion.token_file, c.notion.configured), (Path.home() / "tok", True))
         self.assertEqual((c.report.notion_data_source_id, c.report.sender), ("board", "me"))
 
@@ -127,7 +127,7 @@ class TestLoading(unittest.TestCase):
         c = Config.from_dict(data)
         self.assertEqual(c.model.server_url, Config().model.server_url)
         documented = {k for k in data if not k.startswith("_")}
-        optional = {"status_file", "compaction_reserve", "compaction_keep_recent", "rehearsal_ignore_presence"}
+        optional = {"status_file", "compaction_reserve", "rehearsal_ignore_presence"}
         import dataclasses
         self.assertEqual(documented | optional, {f.name for f in dataclasses.fields(Config)})
         for section in ("model", "notion", "report"):
@@ -157,59 +157,53 @@ class TestProactiveKeys(unittest.TestCase):
 
 class TestCompaction(unittest.TestCase):
     def test_derived_from_the_context_window(self):
-        for ctx, expected in ((65536, (19661, 9830)), (131072, (39322, 19661)), (32768, (9830, 4915))):
+        for ctx, expected in ((65536, (19661, 45875)), (131072, (39322, 91750)), (32768, (9830, 22938))):
             with self.subTest(ctx=ctx):
-                self.assertEqual(Config(model=ModelConfig(context_window=ctx)).compaction(), expected)
+                c = Config(model=ModelConfig(context_window=ctx))
+                self.assertEqual((c.compaction_reserve_tokens(), c.compact_at()), expected)
 
     def test_explicit_values_win(self):
         c = Config(model=ModelConfig(context_window=131072), compaction_reserve=20000)
-        self.assertEqual(c.compaction(), (20000, 19661))
-        self.assertEqual(Config(compaction_reserve=18000, compaction_keep_recent=0).compaction(), (18000, 0))
+        self.assertEqual((c.compaction_reserve_tokens(), c.compact_at()), (20000, 111072))
+        self.assertEqual(Config(compaction_reserve=70000).compact_at(), 1)       # never zero or negative
 
     def test_warning_when_an_answer_plus_a_tool_result_do_not_fit(self):
-        self.assertEqual(Config().compaction_warning(), "")                                  # 19661 >= 4096 + 13000
-        self.assertEqual(Config(model=ModelConfig(max_tokens=6661)).compaction_warning(), "")    # exactly enough
-        self.assertIn("below max_tokens + 13000 = 19662", Config(model=ModelConfig(max_tokens=6662)).compaction_warning())
+        self.assertEqual(Config().compaction_warning(), "")                                  # 19661 >= 4096 + 10000
+        self.assertEqual(Config(model=ModelConfig(max_tokens=9661)).compaction_warning(), "")    # exactly enough
+        self.assertIn("below max_tokens + 10000 = 19662", Config(model=ModelConfig(max_tokens=9662)).compaction_warning())
         with self.assertLogs("idle_agent.config", level="WARNING") as cm:
-            Config.from_dict({"model": {"context_window": 32768}})                               # 9830 < 17096
+            Config.from_dict({"model": {"context_window": 32768}})                               # 9830 < 14096
         self.assertIn("compaction reserve 9830", cm.output[0])
         with self.assertNoLogs("idle_agent.config", level="WARNING"):
-            Config.from_dict({"model": {"context_window": 32768}, "compaction_reserve": 17096})
+            Config.from_dict({"model": {"context_window": 32768}, "compaction_reserve": 14096})
 
 
-class TestPiAgentDir(unittest.TestCase):
-    def test_generated_files_follow_pis_schema(self):
+class TestOldKeys(unittest.TestCase):
+    def test_a_file_written_for_the_pi_harness_still_works(self):
         with tempfile.TemporaryDirectory() as d:
-            cfg = Config.from_dict({"data_dir": d, "model": {
-                "server_url": "http://127.0.0.1:9100/", "pi_provider": "box", "pi_model_id": "m1",
-                "pi_model_name": "Model One", "context_window": 131072, "max_tokens": 8192,
-                "sampling": {"temperature": 0.7, "top_k": 20}}})
-            dest = pi.prepare_agent_dir(cfg)
-            models = json.loads((dest / "models.json").read_text())
-            settings = json.loads((dest / "settings.json").read_text())
-        # models.json: providers.<id> with baseUrl + api (required for a custom provider) and models[] with id
-        self.assertEqual(list(models), ["providers"])
-        self.assertEqual(list(models["providers"]), ["box"])
-        provider = models["providers"]["box"]
-        self.assertEqual(set(provider), {"baseUrl", "api", "apiKey", "models"})
-        self.assertEqual((provider["baseUrl"], provider["api"]), ("http://127.0.0.1:9100/v1", "openai-completions"))
-        self.assertIsInstance(provider["apiKey"], str)
-        (model,) = provider["models"]
-        self.assertEqual(model, {"id": "m1", "name": "Model One", "contextWindow": 131072, "maxTokens": 8192,
-                                 "reasoning": False, "samplingParams": {"temperature": 0.7, "top_k": 20}})
-        allowed = {"id", "name", "api", "baseUrl", "reasoning", "thinkingLevelMap", "input", "inputLimits", "cost",
-                   "promptCache", "contextWindow", "maxTokens", "samplingParams", "samplingParamsByThinkingLevel",
-                   "headers", "compat"}
-        self.assertLessEqual(set(model), allowed)
-        self.assertTrue(all(isinstance(model[k], int) and not isinstance(model[k], bool) for k in ("contextWindow", "maxTokens")))
-        # settings.json: the same provider/model as default, thinking off, compaction as non-negative integers
-        self.assertEqual(settings, {"defaultProvider": "box", "defaultModel": "m1", "defaultThinkingLevel": "off",
-                                    "compaction": {"enabled": True, "reserveTokens": 39322, "keepRecentTokens": 19661}})
+            f = Path(d) / "config.json"
+            f.write_text(json.dumps({"compaction_keep_recent": 9000, "idle_min": 7, "model": {
+                "_comment": "kept", "pi_provider": "box", "pi_model_id": "m1", "pi_model_name": "Model One", "max_tokens": 99}}))
+            c = Config.load(f)
+            self.assertEqual((c.idle_min, c.model.model_id, c.model.max_tokens), (7, "m1", 99))
+            self.assertEqual(read_file(f), {"idle_min": 7, "model": {"_comment": "kept", "model_id": "m1", "max_tokens": 99}})
+            f.write_text(json.dumps({"model": {"pi_model_id": "old", "model_id": "new"}}))
+            self.assertEqual(Config.load(f).model.model_id, "new")              # the new key wins
+            f.write_text(json.dumps({"model": {"pi_modelid": "typo"}}))         # a typo is still an error
+            with self.assertRaises(ConfigError):
+                Config.load(f)
 
-    def test_defaults_without_sampling_or_name(self):
-        (model,) = pi.models_json(Config())["providers"]["local"]["models"]
-        self.assertEqual(model, {"id": "local-model", "name": "local-model", "contextWindow": 65536,
-                                 "maxTokens": 4096, "reasoning": False})
+
+class TestHarnessRequest(unittest.TestCase):
+    def test_everything_comes_from_the_configuration(self):
+        cfg = Config.from_dict({"data_dir": "/data", "model": {
+            "server_url": "http://127.0.0.1:9100/", "model_id": "m1", "context_window": 131072, "max_tokens": 8192,
+            "thinking": "high", "sampling": {"temperature": 0.7, "top_k": 20}}})
+        self.assertEqual(harness.request(cfg, "t1", "do it", Path("/w"), "s1"), {
+            "prompt": "do it", "session": "s1", "work": "/w", "home": "/data/openhands/home",
+            "sessions_dir": "/data/openhands/sessions/t1", "compact_at": 91750,
+            "model": {"id": "m1", "base_url": "http://127.0.0.1:9100/v1", "max_tokens": 8192, "thinking": "high",
+                      "sampling": {"temperature": 0.7, "top_k": 20}}})
 
 
 class TestSandboxPort(unittest.TestCase):

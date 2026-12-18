@@ -11,9 +11,9 @@ KEPT = ("PATH", "HOME", "LANG", "TMPDIR")
 
 
 def clean_env(extra: dict | None = None) -> dict:
-    """Only PATH, HOME, LANG, TMPDIR and PI_* survive: no token or key reaches pi (§5)."""
+    """Only PATH, HOME, LANG, TMPDIR and HARNESS_* survive: no token or key reaches the harness (§5)."""
     env = {k: os.environ[k] for k in KEPT if k in os.environ}
-    env.update({k: v for k, v in os.environ.items() if k.startswith("PI_")})
+    env.update({k: v for k, v in os.environ.items() if k.startswith("HARNESS_")})
     entries = [p for p in env.get("PATH", "").split(":") if p]
     env["PATH"] = ":".join(entries + [p for p in PATH_BASE if p not in entries])
     env.setdefault("LANG", "en_US.UTF-8")
@@ -40,12 +40,12 @@ def descendants(pid: int) -> list[int]:
 
 
 def tool_processes(pid: int, table: str | None = None) -> tuple[list[int], list[int]]:
-    """(process groups, pids) of the tools a pi with this pid is running, for kill_tools. `table` is
+    """(process groups, pids) of the tools a harness with this pid is running, for kill_tools. `table` is
     the output of `ps -axo pid=,ppid=,pgid=` (read here when None).
 
-    pi starts each shell command as the leader of a NEW process group. So the pids are the
-    descendants of `pid` that are outside its process group: what stayed in the group may be pi
-    itself (a launcher that starts pi as a child instead of becoming it) and is never named. The
+    The model's shell is the leader of a process group of its own, and so is each job it starts. So the pids are the
+    descendants of `pid` that are outside its process group: what stayed in the group may be the harness
+    itself (a launcher that starts the harness as a child instead of becoming it) and is never named. The
     groups are the ones led by one of those pids: signalling the group also reaches what a command
     left behind after its parent exited (no longer a descendant). Nothing that does not descend
     from `pid` is returned: the model server and the user's processes cannot be named here."""
@@ -72,13 +72,13 @@ def tool_processes(pid: int, table: str | None = None) -> tuple[list[int], list[
 
 
 def kill_tools(pid: int, kill=os.kill, killpg=os.killpg, read=tool_processes) -> int:
-    """Kill what the tools of the pi with this pid are running, and leave pi alive: its tool call
+    """Kill what the tools of the harness with this pid are running, and leave the harness alive: its tool call
     then returns as failed and the model goes on. Returns how many processes were there to kill
-    (0 = the tool runs inside pi or in its process group: there was nothing safe to signal). Whatever pi's tools run at that
+    (0 = the tool runs inside the harness or in its process group: there was nothing safe to signal). Whatever the harness's tools run at that
     moment is killed: from outside, a process cannot be told to belong to one call or another, and
-    pi may run the calls of one message at the same time. A sibling command then fails with it.
+    the harness may run the calls of one message at the same time. A sibling command then fails with it.
 
-    SIGSTOP comes first, as in pi's own kill: on macOS a shell woken by the death of its child
+    SIGSTOP comes first: on macOS a shell woken by the death of its child
     would start the next command of `a; b` before the signal reaches it. SIGKILL also ends
     stopped processes."""
     groups, pids = read(pid)

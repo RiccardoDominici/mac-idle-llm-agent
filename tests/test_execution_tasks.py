@@ -1,4 +1,4 @@
-"""Deterministic checks of the task types: pass and fail cases, no pi involved."""
+"""Deterministic checks of the task types: pass and fail cases, no harness involved."""
 import unittest
 
 from idle_agent.tasks.base import handler_for

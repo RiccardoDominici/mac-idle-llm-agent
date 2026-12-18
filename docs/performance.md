@@ -7,6 +7,10 @@ token) quantised to roughly 2 bits per weight, through llama.cpp's `llama-server
 context, a q8_0 KV cache and one slot. They are an example of the orders of magnitude, not a
 promise: another model, quantisation or Mac will give other numbers.
 
+The numbers were measured with the pi coding harness, which the agent used until December 2026. They
+have not been measured again with the OpenHands SDK that replaced it, which talks to the same server
+through the same OpenAI-compatible API.
+
 - [Baseline speeds](#baseline-speeds)
 - [Recommended server flags](#recommended-server-flags)
 - [KV checkpoints](#kv-checkpoints)
@@ -27,7 +31,7 @@ Two consequences for how the agent is built:
   scratch. Within one run the server keeps the conversation in its KV cache and only reads what is
   new at each step; after an interruption the cache is gone, which is what
   [KV checkpoints](#kv-checkpoints) are for;
-- **prefill is silent.** While the model reads, pi's event stream shows nothing, possibly for
+- **prefill is silent.** While the model reads, the harness's event stream shows nothing, possibly for
   minutes. The slow-generation stop therefore only measures the model while it writes
   ([configuration.md](configuration.md#execution)).
 
@@ -206,7 +210,7 @@ specific to llama.cpp and need attention:
 | Leftover clean-up | a recorded server pid is killed after a crash only if its command line still matches the recorded one or contains `llama-server` | works through the recorded command line |
 | Flags and numbers on this page | `-cram`, `-np`, `-fa`, `-ngl`, `--jinja`, `--spec-type` | see your server's documentation |
 
-Everything else — pi's configuration, the sandbox, the stream parsing, the swap and speed
+Everything else — the harness's requests, the sandbox, the stream parsing, the swap and speed
 protections — only depends on the OpenAI-compatible API.
 
 ### Measured: an SSD-streaming MLX quantisation on a 16 GB M1

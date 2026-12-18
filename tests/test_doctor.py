@@ -8,6 +8,7 @@ from pathlib import Path
 
 from idle_agent import cli, doctor
 from idle_agent.config import APP_BUNDLE, LAUNCHD_LABELS, Config
+from idle_agent.execution import harness
 from idle_agent.model import State, TaskType
 from idle_agent.queue import notion
 
@@ -18,8 +19,8 @@ def good_probes(home: Path, **overrides) -> doctor.Probes:
                Path("/opt/models/serve")}
     values = dict(python_version=(3, 12, 1), which=lambda exe: f"/usr/local/bin/{exe}",
                   exists=lambda p: Path(p) in present, port_open=lambda host, port: False,
-                  healthy=lambda url: False, launchd_loaded=lambda label: True, home=home,
-                  config_file=home / "config.json", notion_transport=None, pi_cmd="")
+                  healthy=lambda url: False, sdk_version=lambda python: harness.sdk_version(), launchd_loaded=lambda label: True, home=home,
+                  config_file=home / "config.json", notion_transport=None, harness_cmd="")
     values.update(overrides)
     return doctor.Probes(**values)
 
@@ -78,14 +79,14 @@ class TestDoctor(DoctorBase):
         self.assertTrue(all(l.startswith("✓") for l in lines[:-1]), lines)
         self.assertEqual(lines[-1], "\n13 of 13 checks passed.")
         names = [l.split(":")[0] for l in lines[:-1]]
-        self.assertEqual(names, ["✓ Python", "✓ configuration", "✓ pi", "✓ sandbox-exec", "✓ model server command",
+        self.assertEqual(names, ["✓ Python", "✓ configuration", "✓ OpenHands SDK", "✓ sandbox-exec", "✓ model server command",
                                  "✓ model server port", "✓ compaction", "✓ KV checkpoints", "✓ Notion", "✓ app freezing", "✓ menu bar app",
                                  *(f"✓ LaunchAgent {label}" for label in LAUNCHD_LABELS)])
 
     def test_each_missing_piece_fails_with_a_hint(self):
         cases = {
             "Python": (dict(python_version=(3, 9, 6)), self.cfg(), "3.10 or newer"),
-            "pi": (dict(which=lambda exe: None if exe == "pi" else "/x/" + exe), self.cfg(), "npm install"),
+            "OpenHands SDK": (dict(which=lambda exe: None if "openhands" in exe else "/x/" + exe), self.cfg(), "install.sh"),
             "sandbox-exec": (dict(exists=lambda p: False), self.cfg(), "macOS"),
             "model server command": (dict(), Config(), "server_cmd"),
             "model server port": (dict(port_open=lambda h, p: True), self.cfg(), "another port"),
@@ -103,6 +104,18 @@ class TestDoctor(DoctorBase):
                 self.assertTrue(c.line().startswith("✗ " + name))
                 out = []
                 self.assertEqual(doctor.main(cfg, probes=good_probes(self.home, **broken), out=out.append), 1)
+
+    def test_wrong_or_broken_sdk_and_a_replaced_harness(self):
+        def check(**broken):
+            return self.by_name(doctor.run_checks(self.cfg(), probes=good_probes(self.home, **broken)))["OpenHands SDK"]
+        self.assertEqual((check().ok, check().detail), (True, harness.sdk_version()))
+        old = check(sdk_version=lambda python: "1.0.0")
+        self.assertEqual((old.ok, old.detail), (False, "1.0.0"))
+        self.assertIn(harness.sdk_version(), old.hint)
+        self.assertFalse(check(sdk_version=lambda python: "").ok)
+        replaced = check(harness_cmd="my-harness --x", sdk_version=lambda python: "")
+        self.assertTrue(replaced.ok)
+        self.assertIn("IDLE_AGENT_HARNESS_CMD", replaced.detail)
 
     def test_model_command_on_path_or_missing_and_port_in_use_by_a_model_server(self):
         cfg = Config.from_dict({"model": {"server_cmd": ["llama-server", "-m", "x.gguf"]}})

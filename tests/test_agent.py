@@ -94,7 +94,7 @@ class TestAgent(unittest.TestCase):
         self.assertEqual(st.read(self.cfg.status_file)["phase"], "idle")
 
     def test_model_signalled_as_soon_as_the_stop_is_seen(self):
-        """Memory first: SIGTERM to the server at the first positive check, once, before pi is cleaned up."""
+        """Memory first: SIGTERM to the server at the first positive check, once, before the harness is cleaned up."""
         self.put()
         seen = {}
 

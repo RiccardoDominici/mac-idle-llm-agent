@@ -17,7 +17,7 @@ from idle_agent.model import State, Task, TaskType
 from idle_agent.queue.local import LocalQueue
 from idle_agent.tasks import inventory
 from idle_agent.tasks.base import RULES, handler_for
-from tests.execution_helpers import FAKE_PI, HAS_SANDBOX, Base, git
+from tests.execution_helpers import FAKE_HARNESS, HAS_SANDBOX, Base, git
 
 REPORT = "# Report\n\nBuilt a calculator. Run: python3 calc.py. Tests: python3 -m unittest, 3 passed.\n"
 INSTRUCTIONS = "Build a command line calculator with tests"
@@ -77,7 +77,7 @@ class TestRegistryAndAdd(GenericBase):
         self.assertIn("does not exist", h.problems(self.task(self.tmp / "nowhere")))
         self.assertEqual(h.problems(self.task()), "")
         self.assertEqual(h.problems(self.task(self.repo())), "")
-        c = run_task(self.task(self.tmp / "nowhere"), self.cfg, pi_cmd=FAKE_PI)
+        c = run_task(self.task(self.tmp / "nowhere"), self.cfg, harness_cmd=FAKE_HARNESS)
         self.assertEqual(c.state, State.FAILED)
         self.assertIn("Cannot run", c.outcome)
 
@@ -172,7 +172,7 @@ class TestCopy(GenericBase):
         self.assertEqual(seed.refusal(self.repo(), [secret]), "")
         # through the executor: the user's home contains the deny list, self.tmp contains the working directory
         for folder in (Path.home(), self.tmp):
-            c = run_task(self.task(folder), self.cfg, pi_cmd=FAKE_PI)
+            c = run_task(self.task(folder), self.cfg, harness_cmd=FAKE_HARNESS)
             self.assertEqual(c.state, State.FAILED, c.outcome)
             self.assertIn("must not read", c.outcome)
 
@@ -180,7 +180,7 @@ class TestCopy(GenericBase):
 @unittest.skipUnless(HAS_SANDBOX, "sandbox-exec not available")
 class TestRun(GenericBase):
     def execute(self, c, **kw):
-        return run_task(c, self.cfg, pi_cmd=FAKE_PI, **kw)
+        return run_task(c, self.cfg, harness_cmd=FAKE_HARNESS, **kw)
 
     def work(self, c, n=1):
         return self.cfg.work_dir / c.id / ("work" if n == 1 else f"work-{n}")
@@ -266,8 +266,8 @@ class TestRun(GenericBase):
 
     def test_pi_gets_the_tool_variables_inside_the_workspace(self):
         self.fake("ok", {"REPORT.md": REPORT, "calc.py": "x"})
-        from idle_agent.execution import pi
-        with mock.patch.object(pi, "run_pi", wraps=pi.run_pi) as run:
+        from idle_agent.execution import harness
+        with mock.patch.object(harness, "run_harness", wraps=harness.run_harness) as run:
             c = self.execute(self.task())
         env = run.call_args.kwargs["env_extra"]
         tools = self.work(c) / toolenv.TOOLS_DIR
@@ -279,14 +279,14 @@ class TestRun(GenericBase):
         self.assertIn("idle-agent", (tools / "gitconfig").read_text())
         # the other types keep the plain clean environment
         self.fake("ok", {})
-        with mock.patch.object(pi, "run_pi", wraps=pi.run_pi) as run:
+        with mock.patch.object(harness, "run_harness", wraps=harness.run_harness) as run:
             self.execute(self.make_cleanup_task())
         self.assertEqual(run.call_args.kwargs["env_extra"], {})
 
     def test_resume_keeps_the_folder_the_session_and_does_not_copy_again(self):
         r = self.project()
         argv = self.tmp / "argv.jsonl"
-        self.fake("slow", PI_FAKE_PID=str(self.tmp / "pid"), PI_FAKE_ARGV=str(argv))
+        self.fake("slow", HARNESS_FAKE_PID=str(self.tmp / "pid"), HARNESS_FAKE_REQUESTS=str(argv))
         t0 = time.monotonic()
         c = self.execute(self.task(r), should_stop=lambda: time.monotonic() - t0 > 1.5, stop_interval=0.2)
         self.assertEqual((c.state, c.attempts), (State.QUEUED, 0), c.outcome)
@@ -299,7 +299,7 @@ class TestRun(GenericBase):
         gitconfig.symlink_to(self.tmp / "written-through-a-link")
         (work / "calc.py").write_text("# rewritten by the model\n")
         (r / "calc.py").write_text("# the user changed the original meanwhile\n")
-        self.fake("ok", {"REPORT.md": REPORT}, PI_FAKE_ARGV=str(argv))
+        self.fake("ok", {"REPORT.md": REPORT}, HARNESS_FAKE_REQUESTS=str(argv))
         c = self.execute(c)
         self.assertEqual((c.state, c.attempts), (State.DONE, 1), c.outcome)
         self.assertFalse(self.work(c, 2).exists())                                    # same folder
@@ -308,8 +308,8 @@ class TestRun(GenericBase):
         self.assertFalse((self.tmp / "written-through-a-link").exists())
         self.assertEqual((self.tmp / "outside.txt").read_text(), "outside the project")
         first, second = [json.loads(l) for l in argv.read_text().splitlines()]
-        self.assertEqual(first[first.index("--session-id") + 1], second[second.index("--session-id") + 1])
-        self.assertEqual(second[-1], RESUME_PROMPT)
+        self.assertEqual(first["session"], second["session"])
+        self.assertEqual(second["prompt"], RESUME_PROMPT)
         self.assertIn("1 files created, 1 changed", c.outcome)                        # versus the start, not the resume
 
 
@@ -321,10 +321,10 @@ class TestContinueAfterFailedCheck(GenericBase):
         self.argv = self.tmp / "argv.jsonl"
 
     def execute(self, c, **kw):
-        return run_task(c, self.cfg, pi_cmd=FAKE_PI, **kw)
+        return run_task(c, self.cfg, harness_cmd=FAKE_HARNESS, **kw)
 
-    def fake_pi(self, mode="ok", write=None, **extra):
-        self.fake(mode, write, PI_FAKE_ARGV=str(self.argv), **extra)
+    def fake_harness(self, mode="ok", write=None, **extra):
+        self.fake(mode, write, HARNESS_FAKE_REQUESTS=str(self.argv), **extra)
 
     def calls(self):
         return [json.loads(l) for l in self.argv.read_text().splitlines()]
@@ -333,8 +333,8 @@ class TestContinueAfterFailedCheck(GenericBase):
         return self.cfg.work_dir / c.id / ("work" if n == 1 else f"work-{n}")
 
     @staticmethod
-    def session(argv):
-        return argv[argv.index("--session-id") + 1]
+    def session(request):
+        return request["session"]
 
     def test_only_generic_continues(self):
         self.assertTrue(handler_for(TaskType.GENERIC).continue_after_failed_check)
@@ -344,14 +344,14 @@ class TestContinueAfterFailedCheck(GenericBase):
 
     def test_the_retry_continues_in_the_same_folder_with_a_new_conversation(self):
         r = self.project()
-        self.fake_pi("ok", {"calc.py": "# half an implementation\n", "new.py": "z = 3\n"})
+        self.fake_harness("ok", {"calc.py": "# half an implementation\n", "new.py": "z = 3\n"})
         c = self.execute(self.task(r))
         self.assertEqual((c.state, c.attempts), (State.QUEUED, 1), c.outcome)
         self.assertIn("Will retry in the same workspace", c.outcome)
         start_file = self.cfg.work_dir / c.id / "work.start.json"
         start = start_file.read_bytes()
         (r / "calc.py").write_text("# the user changed the original meanwhile\n")
-        self.fake_pi("ok", {"REPORT.md": REPORT})                     # the second attempt only finishes
+        self.fake_harness("ok", {"REPORT.md": REPORT})                     # the second attempt only finishes
         c = self.execute(c)
         self.assertEqual((c.state, c.attempts), (State.DONE, 2), c.outcome)
         self.assertFalse(self.work(c, 2).exists())
@@ -363,12 +363,12 @@ class TestContinueAfterFailedCheck(GenericBase):
         self.assertIn("continued in the workspace of the previous attempt", c.outcome)
         first, second = self.calls()
         self.assertNotEqual(self.session(first), self.session(second))
-        self.assertNotIn("previous attempt", first[-1])
-        self.assertIn("A previous attempt worked in this folder", second[-1])
-        self.assertIn("the model did not write its own", second[-1])  # the reason (the project has an old REPORT.md)
-        self.assertTrue(second[-1].endswith(first[-1]))               # then the task, as asked the first time
+        self.assertNotIn("previous attempt", first["prompt"])
+        self.assertIn("A previous attempt worked in this folder", second["prompt"])
+        self.assertIn("the model did not write its own", second["prompt"])  # the reason (the project has an old REPORT.md)
+        self.assertTrue(second["prompt"].endswith(first["prompt"]))               # then the task, as asked the first time
         saved = self.cfg.data_dir / "journal" / "tasks" / c.id / "prompt-2.txt"
-        self.assertEqual(saved.read_text(), second[-1])
+        self.assertEqual(saved.read_text(), second["prompt"])
         (event,) = self.events("continuation")
         self.assertEqual((event["task"], event["attempt"], event["work"], event["session"]),
                          (c.id, 2, str(self.work(c)), self.session(second)))
@@ -377,61 +377,61 @@ class TestContinueAfterFailedCheck(GenericBase):
         self.assertIsNone(resume.read(self.cfg.data_dir, c.id))
 
     def test_a_report_written_by_the_first_attempt_counts(self):
-        self.fake_pi("ok", {"REPORT.md": REPORT})
+        self.fake_harness("ok", {"REPORT.md": REPORT})
         c = self.execute(self.task())
         self.assertEqual((c.state, c.attempts), (State.QUEUED, 1), c.outcome)
         self.assertIn("nothing else was created", c.outcome)
-        self.fake_pi("ok", {"calc.py": "print(1)\n"})
+        self.fake_harness("ok", {"calc.py": "print(1)\n"})
         c = self.execute(c)
         self.assertEqual((c.state, c.attempts), (State.DONE, 2), c.outcome)
-        self.assertIn("nothing else was created", self.calls()[1][-1])
+        self.assertIn("nothing else was created", self.calls()[1]["prompt"])
 
     def test_the_report_of_the_original_never_counts(self):
-        self.fake_pi("ok", {"new.py": "z = 3\n"})
+        self.fake_harness("ok", {"new.py": "z = 3\n"})
         c = self.execute(self.task(self.project()))
         self.assertEqual((c.state, c.attempts), (State.QUEUED, 1), c.outcome)
-        self.fake_pi("ok", {"other.py": "y = 2\n"})
+        self.fake_harness("ok", {"other.py": "y = 2\n"})
         c = self.execute(c)
         self.assertEqual((c.state, c.attempts), (State.FAILED, 2), c.outcome)
         self.assertIn("the one of the original folder", c.outcome)
         self.assertFalse(self.work(c, 2).exists())
 
     def test_an_interrupted_continuation_resumes_its_own_conversation(self):
-        self.fake_pi("ok", {"calc.py": "x = 1\n"})
+        self.fake_harness("ok", {"calc.py": "x = 1\n"})
         c = self.execute(self.task())
         self.assertEqual((c.state, c.attempts), (State.QUEUED, 1), c.outcome)
-        self.fake_pi("slow", PI_FAKE_PID=str(self.tmp / "pid"))
+        self.fake_harness("slow", HARNESS_FAKE_PID=str(self.tmp / "pid"))
         t0 = time.monotonic()
         c = self.execute(c, should_stop=lambda: time.monotonic() - t0 > 1.5, stop_interval=0.2)
         self.assertEqual((c.state, c.attempts), (State.QUEUED, 1), c.outcome)
         self.assertIn("Interrupted", c.outcome)
-        self.fake_pi("ok", {"REPORT.md": REPORT})
+        self.fake_harness("ok", {"REPORT.md": REPORT})
         c = self.execute(c)
         self.assertEqual((c.state, c.attempts), (State.DONE, 2), c.outcome)
         self.assertFalse(self.work(c, 2).exists())
         first, second, third = self.calls()
         self.assertNotEqual(self.session(first), self.session(second))
         self.assertEqual(self.session(second), self.session(third))
-        self.assertIn("A previous attempt worked in this folder", second[-1])
-        self.assertEqual(third[-1], RESUME_PROMPT)
+        self.assertIn("A previous attempt worked in this folder", second["prompt"])
+        self.assertEqual(third["prompt"], RESUME_PROMPT)
         self.assertEqual(len(self.events("continuation")), 1)         # continued once, then resumed
         self.assertEqual(len(self.events("resume")), 1)
         self.assertIn("continued in the workspace of the previous attempt", c.outcome)
 
     def test_a_workspace_deleted_by_hand_starts_over(self):
         import shutil
-        self.fake_pi("ok", {"calc.py": "x = 1\n"})
+        self.fake_harness("ok", {"calc.py": "x = 1\n"})
         c = self.execute(self.task())
         shutil.rmtree(self.work(c))
-        self.fake_pi("ok", {"REPORT.md": REPORT, "calc.py": "x = 2\n"})
+        self.fake_harness("ok", {"REPORT.md": REPORT, "calc.py": "x = 2\n"})
         c = self.execute(c)
         self.assertEqual((c.state, c.attempts), (State.DONE, 2), c.outcome)
         self.assertEqual(c.result, str(self.work(c) / "REPORT.md"))   # `work` was free again
-        self.assertNotIn("previous attempt", self.calls()[1][-1])
+        self.assertNotIn("previous attempt", self.calls()[1]["prompt"])
         self.assertEqual(self.events("continuation"), [])
 
     def test_other_types_still_retry_on_a_fresh_copy(self):
-        self.fake_pi("ok", {"CLEANUP.md": "too little"})
+        self.fake_harness("ok", {"CLEANUP.md": "too little"})
         c = self.execute(self.make_cleanup_task())
         self.assertEqual((c.state, c.attempts), (State.QUEUED, 1), c.outcome)
         self.assertIn("Will retry.", c.outcome)
@@ -441,7 +441,7 @@ class TestContinueAfterFailedCheck(GenericBase):
         self.assertEqual((c.state, c.attempts), (State.FAILED, 2), c.outcome)
         self.assertTrue(self.work(c, 2).is_dir())
         first, second = self.calls()
-        self.assertNotIn("previous attempt", second[-1])
+        self.assertNotIn("previous attempt", second["prompt"])
         self.assertEqual(self.events("continuation"), [])
 
 

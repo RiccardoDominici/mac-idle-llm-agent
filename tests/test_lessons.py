@@ -15,7 +15,7 @@ from idle_agent.journal import Journal
 from idle_agent.model import Task, State, TaskType
 from idle_agent.queue.local import LocalQueue
 from idle_agent.tasks import self_improvement
-from tests.execution_helpers import FAKE_PI, GOOD_CLEANUP, HAS_SANDBOX, Base
+from tests.execution_helpers import FAKE_HARNESS, GOOD_CLEANUP, HAS_SANDBOX, Base
 
 PROPOSALS = """# Proposals
 
@@ -178,7 +178,7 @@ class TestPromptBlock(LessonsBase):
 class TestInjection(LessonsBase):
     def run_cleanup(self):
         self.fake("ok", {"CLEANUP.md": GOOD_CLEANUP})
-        c = run_task(self.make_cleanup_task(), self.cfg, pi_cmd=FAKE_PI)
+        c = run_task(self.make_cleanup_task(), self.cfg, harness_cmd=FAKE_HARNESS)
         self.assertEqual(c.state, State.DONE, c.outcome)
         return c, (self.cfg.data_dir / "journal" / "tasks" / c.id / "prompt-1.txt").read_text()
 

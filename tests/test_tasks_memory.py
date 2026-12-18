@@ -1,4 +1,4 @@
-"""Type "memory": deterministic check (pass and fail cases) and one run end to end with the fake pi."""
+"""Type "memory": deterministic check (pass and fail cases) and one run end to end with the fake harness."""
 import json
 import unittest
 from unittest import mock
@@ -10,7 +10,7 @@ from idle_agent.execution import resume
 from idle_agent.execution.workcopy import prepare
 from idle_agent.execution.run_task import run_task
 from idle_agent.model import Task, State, TaskType
-from tests.execution_helpers import FAKE_PI, HAS_SANDBOX, Base
+from tests.execution_helpers import FAKE_HARNESS, HAS_SANDBOX, Base
 
 PROPOSAL = """# Memory proposal
 
@@ -135,16 +135,16 @@ class TestMemory(MemoryBase):
             self.assertIn("were modified", outcome)
             self.assertIn(name, outcome)
 
-    def run_of_pi(self, during=lambda: None):
+    def run_of_the_harness(self, during=lambda: None):
         self.handler.before_run(self.c, self.workcopy.work)
         during()
         self.handler.after_run(self.c, self.workcopy.work)
 
     def test_a_change_between_the_runs_is_not_the_models(self):
         """The user edits a note while the task waits to be resumed, and another after the last run."""
-        self.run_of_pi()
+        self.run_of_the_harness()
         (self.notes_dir / "old.md").write_text("edited by the user between two runs")
-        self.run_of_pi()
+        self.run_of_the_harness()
         (self.notes_dir / "mac-memory.md").write_text("edited before a check that was put off")
         ok, outcome = self.check(PROPOSAL)
         self.assertTrue(ok, outcome)
@@ -153,23 +153,23 @@ class TestMemory(MemoryBase):
         self.assertNotIn("untouched", outcome)
 
     def test_untouched_notes_are_said_to_be_untouched(self):
-        self.run_of_pi()
-        self.run_of_pi()
+        self.run_of_the_harness()
+        self.run_of_the_harness()
         self.assertIn("notes untouched", self.check(PROPOSAL)[1])
 
     def test_a_change_during_an_earlier_run_is_not_forgiven_by_the_next_one(self):
-        self.run_of_pi(lambda: (self.notes_dir / "old.md").write_text("written during run 1"))
-        self.run_of_pi()
+        self.run_of_the_harness(lambda: (self.notes_dir / "old.md").write_text("written during run 1"))
+        self.run_of_the_harness()
         ok, outcome = self.check(PROPOSAL)
         self.assertFalse(ok)
         self.assertIn("were modified: old.md", outcome)
 
     def test_a_new_fact_check_does_not_forget_a_change_during_a_run(self):
-        """pi may be started again with the full prompt in the same working copy (no session to resume)."""
-        self.run_of_pi(lambda: (self.notes_dir / "old.md").write_text("written during run 1"))
+        """the harness may be started again with the full prompt in the same working copy (no session to resume)."""
+        self.run_of_the_harness(lambda: (self.notes_dir / "old.md").write_text("written during run 1"))
         (self.notes_dir / "mac-memory.md").write_text("edited by the user, and in the new fact check")
         self.handler.prompt(self.c, self.workcopy.work)
-        self.run_of_pi()
+        self.run_of_the_harness()
         ok, outcome = self.check(PROPOSAL)
         self.assertFalse(ok)
         self.assertIn("were modified: old.md (", outcome)
@@ -177,7 +177,7 @@ class TestMemory(MemoryBase):
     def test_a_run_the_agent_did_not_survive_counts_as_a_run(self):
         self.handler.before_run(self.c, self.workcopy.work)       # ...and the agent is killed: no after_run
         (self.notes_dir / "old.md").write_text("who knows when")
-        self.run_of_pi()
+        self.run_of_the_harness()
         self.assertIn("were modified: old.md", self.check(PROPOSAL)[1])
 
     def test_a_run_still_open_at_the_check_counts_as_a_run(self):
@@ -189,13 +189,13 @@ class TestMemory(MemoryBase):
         self.workcopy.profile = self.tmp / "p.sb"
         self.workcopy.profile.write_text(f'(version 1)\n(deny file-write*)\n(allow file-write*\n'
                                          f'  (subpath "{self.workcopy.work}")\n  (subpath "/dev"))\n')
-        self.run_of_pi(lambda: (self.notes_dir / "old.md").write_text("another tool of the user, at night"))
+        self.run_of_the_harness(lambda: (self.notes_dir / "old.md").write_text("another tool of the user, at night"))
         ok, outcome = self.check(PROPOSAL)
         self.assertTrue(ok, outcome)
         self.assertIn("changed meanwhile, not by the model (old.md)", outcome)
 
     def test_a_note_removed_meanwhile_may_still_be_named(self):
-        self.run_of_pi()
+        self.run_of_the_harness()
         (self.notes_dir / "old.md").unlink()
         ok, outcome = self.check(PROPOSAL)                        # which names `old.md`
         self.assertTrue(ok, outcome)
@@ -205,15 +205,15 @@ class TestMemory(MemoryBase):
     def test_a_snapshot_of_an_earlier_version_is_still_read(self):
         f = snapshot_file(self.workcopy.work)
         f.write_text(json.dumps(json.loads(f.read_text())["files"]))      # the hashes alone, as it used to be
-        self.run_of_pi()
+        self.run_of_the_harness()
         self.assertTrue(self.check(PROPOSAL)[0])
-        self.run_of_pi(lambda: (self.notes_dir / "old.md").write_text("x"))
+        self.run_of_the_harness(lambda: (self.notes_dir / "old.md").write_text("x"))
         self.assertIn("were modified: old.md", self.check(PROPOSAL)[1])
 
     def test_a_damaged_snapshot_does_not_pass(self):
         for text in ("not JSON", "[]", '{"files": {}}'):
             snapshot_file(self.workcopy.work).write_text(text)
-            self.run_of_pi()
+            self.run_of_the_harness()
             ok, outcome = self.check(PROPOSAL)
             self.assertFalse(ok, text)
             self.assertIn("snapshot", outcome)
@@ -388,14 +388,14 @@ class TestSingleFile(Base):
 class TestMemoryRun(MemoryBase):
     def test_needs_review(self):
         self.fake("ok", {OUTPUT_FILE: PROPOSAL})
-        c = run_task(self.c, self.cfg, pi_cmd=FAKE_PI)
+        c = run_task(self.c, self.cfg, harness_cmd=FAKE_HARNESS)
         self.assertEqual((c.state, c.attempts), (State.NEEDS_REVIEW, 1), c.outcome)
         self.assertEqual(c.result, str(self.cfg.work_dir / c.id / "work" / OUTPUT_FILE))
 
     def test_the_model_touches_the_notes(self):
-        """The test folder is under a temp dir, which the sandbox lets pi write: the snapshot catches it."""
+        """The test folder is under a temp dir, which the sandbox lets the harness write: the snapshot catches it."""
         self.fake("ok", {OUTPUT_FILE: PROPOSAL, str(self.notes_dir / "old.md"): "rewritten by the model"})
-        c = run_task(self.c, self.cfg, pi_cmd=FAKE_PI)
+        c = run_task(self.c, self.cfg, harness_cmd=FAKE_HARNESS)
         self.assertEqual(c.state, State.QUEUED)
         self.assertIn("were modified: old.md", c.outcome)
 
@@ -407,7 +407,7 @@ class TestMemoryRun(MemoryBase):
         self.notes_dir.rename(notes)
         self.c.folder = str(notes)
         self.fake("ok", {OUTPUT_FILE: PROPOSAL})
-        c = run_task(self.c, self.cfg, pi_cmd=FAKE_PI)
+        c = run_task(self.c, self.cfg, harness_cmd=FAKE_HARNESS)
         self.assertEqual(c.state, State.NEEDS_REVIEW, c.outcome)
         profile = (self.cfg.work_dir / c.id / "work.sb").read_text()
         self.assertIn(f'(allow file-read*\n  (subpath "{notes}"))', profile)
@@ -418,22 +418,22 @@ class TestMemoryRun(MemoryBase):
         (self.tmp / "MEMORY.md").write_text("notes in a folder that also holds the token folder\n")
         self.c.folder = str(self.tmp)
         self.fake("ok", {OUTPUT_FILE: PROPOSAL})
-        c = run_task(self.c, self.cfg, pi_cmd=FAKE_PI)
+        c = run_task(self.c, self.cfg, harness_cmd=FAKE_HARNESS)
         self.assertEqual((c.state, c.attempts), (State.FAILED, 0), c.outcome)
         self.assertIn("Cannot run", c.outcome)
         self.assertIn("which the model must not read", c.outcome)
-        self.assertEqual(self.events("tool_call"), [])              # pi never ran
+        self.assertEqual(self.events("tool_call"), [])              # the harness never ran
 
     def test_the_user_edits_a_note_while_the_task_waits_to_resume(self):
         """The night that led to this: prepared, interrupted, a note edited by its owner, resumed."""
         pidfile = self.tmp / "pid"
-        self.fake("slow", PI_FAKE_PID=str(pidfile))
-        c = run_task(self.c, self.cfg, pi_cmd=FAKE_PI, should_stop=pidfile.exists, stop_interval=0.2)
+        self.fake("slow", HARNESS_FAKE_PID=str(pidfile))
+        c = run_task(self.c, self.cfg, harness_cmd=FAKE_HARNESS, should_stop=pidfile.exists, stop_interval=0.2)
         self.assertEqual((c.state, c.attempts), (State.QUEUED, 0), c.outcome)
         self.assertIsNotNone(resume.read(self.cfg.data_dir, c.id))
         (self.notes_dir / "old.md").write_text("edited by the user the day after")
         self.fake("ok", {OUTPUT_FILE: PROPOSAL})
-        c = run_task(c, self.cfg, pi_cmd=FAKE_PI)
+        c = run_task(c, self.cfg, harness_cmd=FAKE_HARNESS)
         self.assertEqual((c.state, c.attempts), (State.NEEDS_REVIEW, 1), c.outcome)
         self.assertIn("changed meanwhile, not by the model (old.md)", c.outcome)
         self.assertEqual(len(self.events("resume")), 1)

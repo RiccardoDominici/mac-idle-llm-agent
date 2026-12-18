@@ -375,9 +375,7 @@
 
 /* Texts written by the agent (screensaver/l10n/agent_texts.py) */
 
-"config.compaction_keep_recent.doc" = "Tokens de la conversación más reciente que una compactación conserva literalmente. Vacío = 15 % de la ventana de contexto.";
-"config.compaction_keep_recent.label" = "Compactación: conservar lo reciente (tokens)";
-"config.compaction_reserve.doc" = "pi compacta la conversación cuando quedan menos de estos tokens libres en la ventana de contexto. Vacío = 30 % de la ventana de contexto; debería ser al menos máximo de tokens + 13000.";
+"config.compaction_reserve.doc" = "La conversación se compacta cuando quedan menos de estos tokens libres en la ventana de contexto. Vacío = 30 % de la ventana de contexto; debería ser al menos máximo de tokens + 10000.";
 "config.compaction_reserve.label" = "Reserva de compactación (tokens)";
 "config.data_dir.doc" = "Todo lo que guarda el agente: la cola, el diario, el archivo de estado. Tras cambiarla, ejecuta ./install.sh de nuevo para que la app de la barra de menús y los registros de LaunchAgent la sigan.";
 "config.data_dir.label" = "Carpeta de datos";
@@ -417,12 +415,8 @@
 "config.model.kv_save_interval_s.label" = "Intervalo de guardado KV (s)";
 "config.model.max_tokens.doc" = "Máximo de tokens de una respuesta del modelo.";
 "config.model.max_tokens.label" = "Máximo de tokens por respuesta";
-"config.model.pi_model_id.doc" = "ID del modelo que se envía al servidor en cada solicitud. llama-server lo ignora; cámbialo si tu servidor sirve varios modelos por nombre.";
-"config.model.pi_model_id.label" = "ID del modelo";
-"config.model.pi_model_name.doc" = "Nombre para mostrar, opcional (por defecto, el ID).";
-"config.model.pi_model_name.label" = "Nombre del modelo para mostrar";
-"config.model.pi_provider.doc" = "ID del proveedor escrito en el models.json privado de pi. No hace falta cambiarlo.";
-"config.model.pi_provider.label" = "ID del proveedor de pi";
+"config.model.model_id.doc" = "ID del modelo que se envía al servidor en cada solicitud. llama-server lo ignora; cámbialo si tu servidor sirve varios modelos por nombre.";
+"config.model.model_id.label" = "ID del modelo";
 "config.model.sampling.doc" = "Parámetros de muestreo que se añaden a cada solicitud, p. ej. {\"temperature\": 0.7, \"top_p\": 0.8}. Usa los valores recomendados para tu modelo.";
 "config.model.sampling.label" = "Parámetros de muestreo";
 "config.model.server_cmd.doc" = "Obligatorio. La línea de comandos completa del servidor del modelo, un argumento por elemento; si está vacío, el modelo nunca se inicia. Se ejecuta sin shell: al principio de cada elemento, ~ y las $VARIABLES se expanden.";
@@ -431,7 +425,7 @@
 "config.model.server_url.label" = "URL del servidor";
 "config.model.start_timeout_s.doc" = "Segundos que esperar a /health tras iniciar el servidor antes de rendirse.";
 "config.model.start_timeout_s.label" = "Tiempo límite de inicio (s)";
-"config.model.thinking.doc" = "Nivel de razonamiento de pi. Cualquier valor distinto de off marca el modelo como de razonamiento; el servidor también debe permitir el razonamiento (llama-server: --reasoning on).";
+"config.model.thinking.doc" = "Cuánto razona el modelo antes de actuar; se envía como reasoning_effort. El servidor también debe permitir el razonamiento (llama-server: --reasoning on).";
 "config.model.thinking.label" = "Nivel de razonamiento";
 "config.night_end.doc" = "Hora en la que termina la ventana nocturna (sin incluirla). También es la hora del informe de la mañana, y cuando caduca \"No empezar esta noche\".";
 "config.night_end.label" = "La noche termina a (hora)";

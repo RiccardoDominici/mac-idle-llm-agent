@@ -14,7 +14,7 @@ from typing import Iterable, Sequence
 
 from idle_agent.execution.processes import clean_env, kill_group
 
-TEMPLATE = Path(__file__).resolve().parents[2] / "sandbox" / "pi.sb.tmpl"
+TEMPLATE = Path(__file__).resolve().parents[2] / "sandbox" / "harness.sb.tmpl"
 SANDBOX_EXEC = "/usr/bin/sandbox-exec"
 
 

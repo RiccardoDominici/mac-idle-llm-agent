@@ -31,8 +31,8 @@ How the pieces fit together. The reasons behind the decisions are in [design.md]
                                └─────┬────────┘                                    │
                                      ▼                                             │
                   ┌─────────── sandbox-exec ───────────┐                           │
-                  │  pi  ──HTTP──► model server /v1    │  watched live:            │
-                  │  (tools: read, write, shell…)      │  time limit, loops,       │
+                  │  harness ──HTTP──► model server /v1│  watched live:            │
+                  │  (tools: shell, files, finish)     │  time limit, loops,       │
                   └──────────────────┬─────────────────┘  "should I stop?"         │
                                      ▼                                             │
                                ┌──────────────┐                                    │
@@ -58,7 +58,8 @@ How the pieces fit together. The reasons behind the decisions are in [design.md]
 | Sources | `idle_agent/sources.py` | expands the configured paths and glob patterns into folders of notes, single files, folders to inspect |
 | Lessons | `idle_agent/lessons.py` | the agent's own memory: stores accepted proposals, builds the block added to prompts, before/after statistics |
 | Model server | `idle_agent/server.py` | start, health wait, stop, keep-awake |
-| Executor | `idle_agent/execution/` | `run_task.py` (one task end to end), `workcopy.py`, `sandbox.py`, `pi.py`, `stream.py` (live parser), `toolwatch.py` (the time limit of one tool call), `resume.py`, `processes.py` |
+| Executor | `idle_agent/execution/` | `run_task.py` (one task end to end), `workcopy.py`, `sandbox.py`, `harness.py` (runs the harness once), `stream.py` (live parser), `toolwatch.py` (the time limit of one tool call), `resume.py`, `processes.py` |
+| Harness runner | `idle_agent/runner/` | `openhands_runner.py` runs one conversation of the OpenHands Software Agent SDK and prints its events as JSON lines; it runs in the SDK's own Python 3.12 environment. `requirements.txt` pins the SDK |
 | Task types | `idle_agent/tasks/` | one module per type: prompt, loop limit, check; `inventory.py` (cleanup) and `factcheck.py` (memory) are the code that prepares facts for the model |
 | Journal | `idle_agent/journal.py` | append-only events and per-task files, with secret masking |
 | Report | `idle_agent/report.py` | the morning report |
@@ -96,14 +97,14 @@ loop continues after a pause. Frozen apps are resumed on every way out of a sess
 stopping the model itself fails (`shutdown_error`): the thaw does not depend on the stop. Stopping
 the server never raises: when macOS refuses to signal its process group (EPERM, which is what it
 answers once the group leader has exited), the process itself is signalled instead. On `SIGTERM` or `SIGINT` (logout, `launchctl bootout`, Ctrl+C) the loop
-stops pi and the model before exiting; the LaunchAgent gives it 40 seconds to do so.
+stops the harness and the model before exiting; the LaunchAgent gives it 40 seconds to do so.
 
 While a task runs, the executor asks the loop "should I stop?" every 2 seconds. The answer is yes if
 the `STOP_NOW` file exists; if the idle time is under 5 seconds (the user is back), unless this is a
 "Start working now" run; or — checked once a minute with the full sensor sweep — if swap exceeds
 `swap_max_mb` or has grown by more than `swap_growth_max_mb` since the model finished loading (after a swap
 stop the agent pauses 30 minutes). The first positive answer sends SIGTERM to the model server at
-once (journal event `stop_detected`), so memory is freed while pi and the queue are still being
+once (journal event `stop_detected`), so memory is freed while the harness and the queue are still being
 tidied up. The reason is recorded by the check that said yes, from the reading it used: swap that
 sits right at the limit is under it again a second later, and a second reading would find nothing
 to report and skip the memory pause.
@@ -169,35 +170,39 @@ than 60 seconds old.
    - `generic`: the same folder is the model's **workspace**. The type's `populate()` hook fills it
      once per attempt with a copy of `--folder`, if given (`execution/seed.py`: heavy directories
      skipped, `.git` copied without remotes, 2 GB cap), and records the starting state in
-     `<work_dir>/<id>/work.start.json`, outside what the model can write. At every run of pi its
+     `<work_dir>/<id>/work.start.json`, outside what the model can write. At every run of the harness its
      `environment()` hook adds the variables of `execution/toolenv.py` to the clean environment, so
      package managers keep caches and configuration in `work/.idle-agent-tools`.
 
    The first free name is used (`work`, `work-2`, …), so nothing is overwritten. A resume record is
    saved immediately. A `generic` attempt that follows a failed check skips this step: it finds the
-   record left by the previous attempt and works in the same copy, with a new pi session
+   record left by the previous attempt and works in the same copy, with a new session
    (`continuation` journal event).
 3. **Sandbox profile**, written next to the copy (`<work_dir>/<id>/work.sb`): writable are the
-   copy, pi's private configuration and this task's session folder; denied are the secrets and the
-   Notion token; the only reachable localhost port is the model's. See [security.md](security.md).
+   copy, the harness's home folder (`<data_dir>/openhands/home`) and this task's session folder
+   (`<data_dir>/openhands/sessions/<id>`); denied are the secrets and the Notion token; the only
+   reachable localhost port is the model's. See [security.md](security.md).
 4. **Prompt** from the task type (saved in the journal), or the fixed "continue from where you left
    off" prompt on a resume. When the attempt continues in the copy of a failed one, the type's
    prompt is preceded by why that attempt did not pass and "continue from what is there".
-5. **pi**, inside `sandbox-exec`, with a clean environment:
+5. **The harness**, inside `sandbox-exec`, with a clean environment:
 
    ```
-   sandbox-exec -f <profile> pi -p --mode json -nc -ne -ns -np --no-mcp --no-approve
-       --no-themes --thinking <model.thinking> --model <pi_provider>/<pi_model_id> --session-dir <data_dir>/pi-sessions/<id>
-       --session-id <uuid> "<prompt>"
+   sandbox-exec -f <profile> <data_dir>/openhands/venv/bin/python -I idle_agent/runner/openhands_runner.py
    ```
 
-   On a resume, before pi starts, the KV checkpoint of the task is restored into the server (below).
+   No flags are passed. The request (prompt, session id, working folder, model settings, compaction
+   threshold) is one JSON object on the runner's stdin; the events come back as JSON lines on its
+   stdout. The tools given to the model are a persistent `terminal` (a bash shell), `file_editor` and
+   `finish`, with a short system prompt of ours.
+
+   On a resume, before the harness starts, the KV checkpoint of the task is restored into the server (below).
    Its JSON event stream is copied to the journal and parsed live: tool calls (steps), tokens, the
    context size, compactions, the last text. The run is ended from outside when `task_limit_min` (if set)
    passes, when a loop is detected (same tool call `loop_in_a_row` times in a row or `loop_total`
    times in all), when the loop says stop, when the model generates too slowly (below), or when a tool call
    outlived both `tool_call_max_min` and the kill of its own processes (`toolwatch.py`: normally only the
-   tool's processes are killed and pi goes on). Ending means killing the whole process group and any
+   tool's processes are killed and the harness goes on). Ending means killing the whole process group and any
    descendant that left it, with SIGTERM and then SIGKILL after 5 seconds.
 6. **Stopped from outside** → the task goes back to `Queued`, attempts unchanged, the record keeps
    the seconds spent. End of this run. **Stopped for slow generation** → exactly the same, plus a
@@ -206,7 +211,7 @@ than 60 seconds old.
    meantime — the attempt is counted and the **check** of the task type runs. Checks that execute
    model-written code (the test command) run it inside the same sandbox.
 8. For code types a passed check is followed by a **commit** on the task branch, made by the
-   executor (pi cannot: the repository's `.git` is read-only in the sandbox). Exactly the files the
+   executor (the model cannot: the repository's `.git` is read-only in the sandbox). Exactly the files the
    check saw are committed; if running the check changed the set of files, the task does not pass.
    Git is always called with hooks and fsmonitor disabled and with explicit `--git-dir` and
    `--work-tree`, because the `.git` file inside the worktree is writable by the model and is not
@@ -222,16 +227,16 @@ these cases, but not all (swap can stay flat while pages are simply dropped and 
 file), so the speed itself is watched.
 
 The stream parser (`execution/stream.py`) timestamps every generation delta of the assistant message
-being written: pi's `message_update` events whose `assistantMessageEvent.type` is `text_delta`,
-`toolcall_delta` or `thinking_delta`, about one per token. `run_pi` polls the parser ten times a
+being written: the runner's `delta` events (`kind` `text`, `thinking` or `tool`), one per streamed
+chunk, about one per token. `run_harness` polls the parser ten times a
 second with the clock — a stalled model sends no line at all, so the check cannot be driven by the
 events. The run ends with reason `slow` when, for the message in progress, at least `slow_window_s`
 seconds have passed since its first delta and fewer than `min_generation_tps × slow_window_s`
 deltas arrived in the last `slow_window_s` seconds.
 
-What never counts: prefill (between `message_start` and the first delta there is nothing to
-measure, however long it lasts), tools running (the counters are cleared at `message_end`), and the
-first `slow_window_s` seconds of a message.
+What never counts: prefill (between the start of a message and its first delta there is nothing to
+measure, however long it lasts), tools running (the counters are cleared at each `message` and
+`tool_start` event), and the first `slow_window_s` seconds of a message.
 
 `run_task` treats `slow` like a stop from outside: `Queued`, attempts unchanged, resume record kept.
 The loop gets SIGTERM to the model server at once, writes `interruption` with the reason
@@ -246,25 +251,27 @@ end of a manual run).
 | Field | Meaning |
 |---|---|
 | `task` | the task id |
-| `session` | the pi session id (a UUID) of this attempt |
+| `session` | the harness session id (a UUID) of this attempt |
 | `workcopy` | where the copy is, and for git copies the repository, branch and base commit |
-| `phase` | `pi` while the model works, `check` once pi has ended and the check has not run |
+| `phase` | `work` while the model works, `check` once the harness has ended and the check has not run |
 | `seconds` | model time already spent in this attempt |
 | `interruptions` | how many times it was interrupted |
-| `pi_end` | how pi ended, kept for the check when `phase` is `check` |
+| `harness_end` | how the harness ended, kept for the check when `phase` is `check` |
 
 It is written as soon as the working copy exists and removed when the attempt is counted or the task
 turns out not to be runnable. Because it is on disk, a crash or a reboot resumes exactly like "the
 user came back". On resume:
 
-- copy still there and session file found → same copy, same session, the resume prompt, time limit
+- copy still there and saved conversation found → same copy, same session, the resume prompt, time limit
   (only if `task_limit_min` is set) = the limit minus `seconds`, with a floor; the KV checkpoint, if there is one, is
-  restored first;
-- copy there but session file missing → the original prompt again, on the same copy;
+  restored first. Completed steps are kept. A tool call that was running when the task was interrupted
+  has no result, and it is not run again by itself: the runner closes it as failed, and the model
+  decides what to do next;
+- copy there but saved conversation missing → the original prompt again, on the same copy;
 - copy gone → a new attempt from scratch;
 - record left by a failed check of a `generic` task (`pending`) → same copy, a new session, the
   type's prompt preceded by the reason of the failure; not counted as an interruption;
-- `phase` = `check` → pi is not run, only the check.
+- `phase` = `check` → the harness is not run, only the check.
 
 At startup the loop also puts back to `Queued` every task it finds `Running`: that state can only be
 left over from a run that died.
@@ -272,8 +279,8 @@ left over from a run that died.
 ## KV checkpoints
 
 `execution/kv.py`, llama.cpp only; `model.kv_resume` is `"auto"` by default: on when the
-executable of `server_cmd` is called `llama-server`. A resumed pi session is
-replayed from its session file, and a model that was just started has an empty KV cache: it would
+executable of `server_cmd` is called `llama-server`. A resumed conversation is
+replayed by the SDK from its saved files, and a model that was just started has an empty KV cache: it would
 process the whole conversation again before writing its first new token. llama-server can save and
 restore the state of a slot:
 
@@ -285,10 +292,10 @@ POST <server_url>/slots/0?action=restore   {"filename": "<id>.bin"}       → {"
 Files live in the server's `--slot-save-path`, which `wiring.py` appends to `model.server_cmd` as
 `<data_dir>/kv` (unless the command already names one, which is then used).
 
-- **Save.** `run_pi` owns a `Checkpointer` and ticks it at each 2-second stop poll that answered
+- **Save.** `run_harness` owns a `Checkpointer` and ticks it at each 2-second stop poll that answered
   "go on" — so a save is never started once a stop was seen. A save is due when
-  `kv_save_interval_s` has passed since the last one (or since pi started) **and** the conversation
-  — its size at the last model call, from pi's usage; llama-server's `GET /slots` reports no token
+  `kv_save_interval_s` has passed since the last one (or since the harness started) **and** the conversation
+  — its size at the last model call, from the usage the runner reports; llama-server's `GET /slots` reports no token
   count — has grown by `kv_min_new_tokens` since the last successful save (`n_saved`, or the
   `n_restored` of the checkpoint this run started from). Reading 8,000 tokens takes the model about
   a minute; writing a large checkpoint takes as long and wears the SSD, so smaller steps are not
@@ -297,15 +304,15 @@ Files live in the server's `--slot-save-path`, which `wiring.py` appends to `mod
   request can stay open for a whole model answer, and the stop poll must not wait for it. The server
   writes `<id>.tmp.bin`; only after a 2xx answer with `n_saved` > 0 is the file renamed to
   `<id>.bin` (`os.replace`, atomic), so the real name never holds a half-written file — a server
-  killed mid-save leaves at most a `.tmp.bin`, which is deleted. When pi ends, a save still in
+  killed mid-save leaves at most a `.tmp.bin`, which is deleted. When the harness ends, a save still in
   flight is discarded on completion. Journal: `kv_saved` (tokens, MB, seconds of the whole request, `write_ms` of the save
   alone), `kv_save_failed`,
   `kv_save_skipped` (disk limit, once per run).
-- **Restore.** In `run_task`, when the attempt is resumed in phase `pi`, the session file exists
-  and `<id>.bin` exists: one restore request before pi starts. Journal: `kv_restored` (tokens,
-  seconds) or `kv_restore_failed`; a file the server refuses is deleted. Either way pi starts: the
+- **Restore.** In `run_task`, when the attempt is resumed in phase `work`, the saved conversation exists
+  and `<id>.bin` exists: one restore request before the harness starts. Journal: `kv_restored` (tokens,
+  seconds) or `kv_restore_failed`; a file the server refuses is deleted. Either way the harness starts: the
   server reuses whatever prefix of the conversation is in the slot and processes the rest.
-- **Delete.** With the resume record: when the attempt is counted, when pi ended and only the check
+- **Delete.** With the resume record: when the attempt is counted, when the harness ended and only the check
   is left, when the task cannot run, when a new attempt starts, and on `idle-agent cancel`. At
   startup and before every model load the loop removes the files of tasks that are not `Queued` or
   `Running` (`kv_removed`); in a `--slot-save-path` of your
@@ -314,32 +321,33 @@ Files live in the server's `--slot-save-path`, which `wiring.py` appends to `mod
   or when `server_cmd` has `-np`/`--parallel` above 1 (a
   checkpoint is one slot, and the agent uses slot 0).
 
-Because the save and the restore are in `run_pi` and `run_task`, `idle-agent run-task` gets them
+Because the save and the restore are in `run_harness` and `run_task`, `idle-agent run-task` gets them
 exactly like the loop. Measurements are in [performance.md](performance.md#kv-checkpoints).
 
 ## Compaction
 
-pi keeps the whole conversation in the model's context. When fewer than *reserve* tokens are free it
-summarises the older part and keeps the most recent *keep-recent* tokens verbatim. The agent writes
-both numbers, derived from `model.context_window` (30% and 15%) or set explicitly, into
-`<data_dir>/pi-agent/settings.json` before every run. The reasoning for the minimum reserve
-(`max_tokens` + about 13,000 tokens for one truncated tool result) is in
-[configuration.md](configuration.md#compaction).
+The harness keeps the whole conversation in the model's context. When fewer than *reserve* tokens are
+free (the threshold is `context_window` minus the reserve), the SDK's summarising condenser
+(`LLMSummarizingCondenser`, a subclass in the runner that reports each compaction) has the same model
+summarise the older part, and the work goes on at about half the threshold. The reserve is derived from
+`model.context_window` (30%) or set explicitly, and the runner receives the threshold in its request.
+The reasoning for the minimum reserve (`max_tokens` + about 10,000 tokens for one truncated tool result,
+which is cut at 30,000 characters) is in [configuration.md](configuration.md#compaction).
 
 The stream parser counts successful and failed compactions; they go to the journal as a
-`compaction` event with the last context size. A resumed session is replayed by pi from its session
-file, compacted if needed.
+`compaction` event with the last context size. A resumed conversation is replayed from its saved
+files, and compacted if needed.
 
 ## Leftovers
 
-The model server and pi are started in their own sessions (process groups) so that they can be
+The model server and the harness are started in their own sessions (process groups) so that they can be
 killed as a group. The price is that they survive the agent if it dies hard (SIGKILL, a crash). So:
 
-- each is recorded while alive in `<data_dir>/pid/server.pid` and `pid/pi.pid`. The server's file
+- each is recorded while alive in `<data_dir>/pid/server.pid` and `pid/harness.pid`. The server's file
   also stores its full command line;
 - when the loop starts, and again when it exits, every recorded process that is still alive is
   killed — but only after checking that its command line still looks like ours (the recorded command
-  line, or `llama-server`; for pi: `pi`, `sandbox-exec` or `node`), because the system reuses pids.
+  line, or `llama-server`; for the harness: `openhands_runner` or `sandbox-exec`), because the system reuses pids.
 
 This is what guarantees that the model does not stay in memory when the agent is gone.
 
@@ -451,15 +459,16 @@ frozen.json                  apps frozen right now: pids and start times (exists
 frozen.lock  frozen.watchdog lock around freeze and thaw; marker of the running watchdog
 report_state.json            when the last morning report was made
 pid/
-  server.pid  pi.pid         running children, for cleanup after a crash
+  server.pid  harness.pid    running children, for cleanup after a crash
 resume/
   <id>.json                  attempt in progress of a task
 kv/
   <id>.bin                   KV checkpoint of that attempt (gigabytes; deleted with the record)
-pi-agent/
-  models.json  settings.json     pi's private configuration, rewritten at every run
-pi-sessions/
-  <id>/                      pi's conversation files for a task (used to resume)
+openhands/
+  venv/                      the OpenHands SDK's Python environment (about 530 MB; install.sh builds it)
+  home/                      the SDK's home folder, instead of ~/.openhands (which is never read)
+  sessions/
+    <id>/                    the SDK's saved conversation of a task (used to resume)
 proactive/
   YYYY-MM-DD-failures.md     input prepared for a self_improvement task
 lessons/
@@ -471,9 +480,12 @@ journal/
   launchd.out.log  launchd.err.log
   freeze-watchdog.log        output of the freeze watchdog (normally empty)
   server/YYYY-MM-DD.log      model server output
-  tasks/<id>/                prompt-N.txt, pi-N.jsonl, pi-N.err, check-N.txt
+  tasks/<id>/                prompt-N.txt, harness-N.jsonl, harness-N.err, check-N.txt
   tasks/reports/YYYY-MM-DD.md    morning reports
 ```
+
+The folders `pi-agent/` and `pi-sessions/` of an earlier install (the pi harness) are no longer used and
+can be deleted.
 
 The work directory, default `~/idle-agent-work` (`work_dir`):
 
@@ -481,7 +493,7 @@ The work directory, default `~/idle-agent-work` (`work_dir`):
 <id>/
   work/                      the working copy: a git worktree, or a folder with the result file
   work.sb                    the sandbox profile of the last run
-  work.snapshot.json         snapshot of the inspected folder (cleanup: before the work; memory: renewed around every run of pi)
+  work.snapshot.json         snapshot of the inspected folder (cleanup: before the work; memory: renewed around every run of the harness)
   work.factcheck.json        the fact check of the notes (memory), kept where the model cannot write
   work-2/ …                  the copy of a second attempt (not for generic: it continues in work/)
 ```

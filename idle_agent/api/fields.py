@@ -64,20 +64,16 @@ FIELDS: tuple[Field, ...] = (
        "Context size in tokens. It must equal what the server is started with (-c).", min=1),
     _f("model.max_tokens", "Model", "Max tokens per answer", "int", "Maximum tokens of one model answer.", min=1),
     _f("model.thinking", "Model", "Thinking level", "enum",
-       "pi's thinking level. Anything but off marks the model as a reasoning model; the server must allow "
+       "How much the model thinks before it acts, sent as reasoning_effort. The server must allow "
        "thinking too (llama-server: --reasoning on).", choices=THINKING_LEVELS),
     _f("model.sampling", "Model", "Sampling parameters", "object",
        'Sampling parameters merged into every request, e.g. {"temperature": 0.7, "top_p": 0.8}. Use the values '
        "recommended for your model.", choices=SAMPLING_KEYS),
     _f("model.start_timeout_s", "Model", "Start timeout (s)", "float",
        "Seconds to wait for /health after starting the server before giving up.", advanced=True, min=1),
-    _f("model.pi_provider", "Model", "pi provider id", "string",
-       "Provider id written in pi's private models.json. No need to change it.", advanced=True),
-    _f("model.pi_model_id", "Model", "Model id", "string",
+    _f("model.model_id", "Model", "Model id", "string",
        "Model id sent to the server in each request. llama-server ignores it; change it if your server serves "
        "several models by name.", advanced=True),
-    _f("model.pi_model_name", "Model", "Model display name", "string",
-       "Display name, optional (defaults to the id).", advanced=True),
     _f("model.kv_resume", "Model", "KV checkpoints", "enum",
        "llama.cpp only: save the model's KV cache while a task runs and restore it when the task resumes. "
        '"auto" turns it on when the executable of the server command is llama-server.',
@@ -131,11 +127,8 @@ FIELDS: tuple[Field, ...] = (
     _f("slow_window_s", "Limits", "Slow window (s)", "float",
        "The window, in seconds, over which the generation speed is measured.", advanced=True, min=1),
     _f("compaction_reserve", "Limits", "Compaction reserve (tokens)", "int",
-       "pi compacts the conversation when fewer than this many tokens of the context window are free. Empty = "
-       "30% of the context window; it should be at least max tokens + 13000.", advanced=True, min=0),
-    _f("compaction_keep_recent", "Limits", "Compaction: keep recent (tokens)", "int",
-       "Tokens of the most recent conversation kept verbatim by a compaction. Empty = 15% of the context "
-       "window.", advanced=True, min=0),
+       "The conversation is compacted when fewer than this many tokens of the context window are free. Empty = "
+       "30% of the context window; it should be at least max tokens + 10000.", advanced=True, min=0),
     # ---------------------------------------------------------------- Notion
     _f("notion.data_source_id", "Notion", "Data source id", "string",
        "The data source that is queried and written. Empty = local queue only."),

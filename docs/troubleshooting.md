@@ -26,7 +26,7 @@ launchctl kickstart -k gui/$(id -u)/io.github.mac-idle-llm-agent.agent
 | `✗ configuration: … is not valid JSON` | A syntax error: a trailing comma, a missing quote. `python3 -m json.tool ~/.config/mac-idle-llm-agent/config.json` shows the line |
 | `✗ configuration: … unknown configuration key 'x'` | A typo or a key in the wrong place (`context_window` belongs inside `model`, for example). The message lists the valid keys. While the file is invalid the agent's main loop cannot start |
 | `✗ configuration: … must be a number / a list / a string` | Wrong type. `server_cmd` is a list of strings; numbers are not quoted elsewhere |
-| `✗ pi: 'pi' is not on PATH` | `npm install -g @earendil-works/pi-coding-agent`. If `pi` works in your terminal but the *agent* cannot find it, see [The agent cannot find pi](#the-agent-cannot-find-pi-or-node) |
+| `✗ OpenHands SDK: … not found` | The SDK's private environment (`<data_dir>/openhands/venv`) is missing: run `./install.sh`. If the line says the SDK cannot be imported, or a version other than the one expected, see [The OpenHands SDK is missing or broken](#the-openhands-sdk-is-missing-or-broken) |
 | `✗ sandbox-exec: not found` | Not a Mac, or a damaged system: `/usr/bin/sandbox-exec` ships with macOS |
 | `✗ model server command: model.server_cmd is not set` | Set it: [setup.md](setup.md#7-edit-the-configuration) |
 | `✗ model server command: '…' not found` | The first element of `server_cmd` is not an existing file or a program on `PATH`. Use the absolute path printed by `which llama-server` |
@@ -193,7 +193,7 @@ skipped (for example because you had touched the Mac a few seconds earlier).
 - **The model seems to stay loaded.** Check `pgrep -fl llama-server`. The agent kills its server on
   stop and cleans up leftovers at start; a process still there was probably started by something
   else. `pkill -f llama-server` stops it; if the agent was in the middle of a task, that run ends
-  with a pi error and counts as one attempt (use **Stop working** first to avoid that).
+  with a harness error and counts as one attempt (use **Stop working** first to avoid that).
 
 ## Notion
 
@@ -243,7 +243,7 @@ idle-agent journal --task ID --day YYYY-MM-DD
 ```
 
 and in `journal/tasks/ID/`: `check-N.txt` (the verdict of each attempt), `prompt-N.txt` (what the
-model was asked), `pi-N.jsonl` (everything the model did). After fixing the cause, run it again with
+model was asked), `harness-N.jsonl` (everything the model did). After fixing the cause, run it again with
 `idle-agent run-task ID`, or add a new task.
 
 ### "Cannot run: …"
@@ -305,28 +305,28 @@ each model start for tasks that are no longer queued. The folder is capped by `m
 ### "time limit exceeded"
 
 Only with `task_limit_min` set (by default there is no limit): that many minutes of model time
-passed. Either the task is too large for the speed of your model, or the model wandered. Look at the last steps in `pi-N.jsonl`. Split the task.
+passed. Either the task is too large for the speed of your model, or the model wandered. Look at the last steps in `harness-N.jsonl`. Split the task.
 
 ### `tool_call_timeout` in the journal, or "stopped because a tool call never returned"
 
 One command of the model ran for longer than `tool_call_max_min` minutes (default 20) and its
-processes were killed; the model saw the command fail with exit code 137 and went on. The event
+processes were killed; the model saw the command fail and went on in a new shell. The event
 gives the command. The usual culprit is a search over the whole home folder (`find ~ …`): folders
 of cloud storage under `~/Library` and network volumes can make such a command wait without end,
 all the more while the apps that serve them are frozen (`freeze_apps`). If a legitimate command of
 yours needs longer (a slow test suite), raise the limit.
 
 "stopped because a tool call never returned" in an outcome is the rare second step: five minutes
-after the kill the call was still running, so it had no process to kill (a tool inside pi), and the
-run of pi was ended. It counts as an attempt; the last `tool_call` event of the task says which
+after the kill the call was still running, so it had no process to kill (a tool inside the harness), and the
+run of the harness was ended. It counts as an attempt; the last `tool_call` event of the task says which
 call it was.
 
-### "pi error"
+### "harness error"
 
-pi exited with an error or without finishing. Look at `journal/tasks/ID/pi-N.err` and at the server
+The harness exited with an error or without finishing. Look at `journal/tasks/ID/harness-N.err` and at the server
 log. Common causes: the server died (out of memory), the context overflowed despite compaction
-(check the `compaction` line of the doctor), a pi version that does not know one of the flags the
-agent passes (update pi).
+(check the `compaction` line of the doctor), or the SDK's environment is broken (see
+[The OpenHands SDK is missing or broken](#the-openhands-sdk-is-missing-or-broken)).
 
 ### "Check failed: …"
 
@@ -398,17 +398,26 @@ Mac sleeping.
 - On battery the agent does not work, and the Mac will sleep. Check the charger and the cable.
 - The display turning off and the screen locking are fine.
 
-## The agent cannot find pi or node
+## The OpenHands SDK is missing or broken
 
-`pi` works in your terminal, but tasks fail at once with a pi error and `pi-N.err` says that `pi`
-or `node` could not be found or executed.
+The harness is the OpenHands Software Agent SDK, and it lives in a private environment,
+`<data_dir>/openhands/venv` (about 530 MB, Python 3.12 or newer). Symptoms: `idle-agent doctor` says
+`✗ OpenHands SDK: … not found`, or that the SDK cannot be imported or has another version than the one
+expected (`idle_agent/runner/requirements.txt` says which), or tasks fail at once with a harness error
+and `harness-N.err` says that the SDK cannot be loaded.
 
-launchd does not read your shell profile. `install.sh` writes a fixed `PATH` into the LaunchAgent:
-`~/.local/bin`, the folder where `pi` was found **at install time**, `/opt/homebrew/bin`,
-`/usr/local/bin` and the system folders. If Node is managed by a version manager (nvm, fnm, asdf,
-volta), or you reinstalled or upgraded it after installing the agent, that folder may be missing or
-stale. Fix: make sure `which pi` works in your terminal, then run `./install.sh` again. If `node` is
-in a different folder from `pi`, the simplest solution is a Node installed with Homebrew.
+`install.sh` creates the environment and does not rebuild it while the requirements are unchanged, so
+a broken environment has to be deleted first:
+
+```sh
+rm -rf ~/.local/share/mac-idle-llm-agent/openhands/venv   # your data_dir, if you changed it
+./install.sh                                              # builds the environment again
+idle-agent doctor
+```
+
+`install.sh` needs either [uv](https://docs.astral.sh/uv/) (`brew install uv`; it downloads Python 3.12
+when none is there) or a Python 3.12 or newer on the `PATH` (`brew install python@3.12`). If neither
+is there, it says so and stops.
 
 ## After moving or updating the clone
 

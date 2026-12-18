@@ -31,9 +31,9 @@ Every task runs in its own working copy under `work_dir`:
 
 Report-only types (`memory`, `cleanup`) additionally prove with a before/after snapshot that the
 folder they inspected did not change. For a `memory` task on a single file, the snapshot is that
-file. The `memory` snapshot is renewed around every run of pi, so that your own edits between two
+file. The `memory` snapshot is renewed around every run of the harness, so that your own edits between two
 runs of a resumed task are not held against the model; a change during a run fails the check
-wherever the sandbox profile would have let pi write.
+wherever the sandbox profile would have let the model write.
 
 The facts a check relies on never sit where the model can write. The `memory` fact check is given
 to the model as `FACTCHECK.md` inside the working copy, but the check compares the proposal with
@@ -57,8 +57,9 @@ text written by the model that reaches the model again, so it is fenced:
 
 ## Layer 2: the sandbox
 
-pi, and therefore every tool call and every shell command of the model, runs under macOS
-`sandbox-exec` with a profile generated for that task (`sandbox/pi.sb.tmpl`, filled in by
+The harness (the OpenHands SDK, started by `idle_agent/runner/openhands_runner.py`), and therefore every
+tool call and every shell command of the model, runs under macOS `sandbox-exec` with a profile
+generated for that task (`sandbox/harness.sb.tmpl`, filled in by
 `idle_agent/execution/sandbox.py`; the generated file is `<work_dir>/<id>/work.sb`). The same
 profile is used when a check runs model-written code, such as the new tests.
 
@@ -67,7 +68,8 @@ profile is used when a check runs model-written code, such as the new tests.
 Denied everywhere, then allowed only in:
 
 - the task's working copy;
-- pi's private configuration folder and this task's session folder, inside the data directory;
+- the harness's home folder (`<data_dir>/openhands/home`) and this task's session folder
+  (`<data_dir>/openhands/sessions/<id>`), inside the data directory;
 - `/private/tmp`, `/private/var/folders` (temporary files) and `/dev`.
 
 So the model cannot modify your projects, your home folder, the agent's own code or configuration,
@@ -156,10 +158,10 @@ that the internet and the model's port are open.
 
 ## Layer 3: a clean environment
 
-pi is started with an environment built from scratch: `PATH`, `HOME`, `LANG`, `TMPDIR`, variables
-whose name starts with `PI_`, and `PI_CODING_AGENT_DIR`. No API key, no token and nothing else that
-happens to be exported in the agent's environment reaches the model. (Do not put secrets in
-variables named `PI_…`.)
+The harness is started with an environment built from scratch: `PATH`, `HOME`, `LANG`, `TMPDIR` and
+variables whose name starts with `HARNESS_` (used by the tests). No API key, no token and nothing else
+that happens to be exported in the agent's environment reaches the model. (Do not put secrets in
+variables named `HARNESS_…`.)
 
 For `generic` tasks only, a fixed set of variables is added so that package managers and git work
 inside the sandbox. They hold no secret: each one is a path inside the workspace's
@@ -171,9 +173,11 @@ inside the sandbox. They hold no secret: each one is a path inside the workspace
 (credential helpers, signing keys) and commits as `idle-agent`. The sandbox profile itself is not
 widened: nothing outside the workspace and the temporary folders becomes writable.
 
-pi is also started with its extras off — no context files, extensions, skills, prompt templates,
-themes or MCP servers — and with a **private configuration** generated from the agent's config. Your
-own `~/.pi` is not used, so nothing configured there (other providers, their keys) is in play.
+The harness is also started with its extras off: no user, public or project skills, no SDK memory, no
+download of a price list, no tracing, and only the three tools the model is given (`terminal`,
+`file_editor` and `finish`). Its home folder is the agent's own, `<data_dir>/openhands/home`: your
+own `~/.openhands` is never read or created, so nothing configured there (other providers, their keys)
+is in play. The only local service the harness can reach is the model server.
 
 ## Layer 4: deterministic checks
 
@@ -282,7 +286,7 @@ Be aware of what the layers do **not** cover.
   the whole protection: a malicious package can read whatever the sandbox lets the model read (most
   of your home folder outside the deny list) and send it out, since the internet is open. It cannot
   write outside the workspace, read the denied secrets, reach local services or install a
-  launch agent. When pi ends its process group and descendants are killed; a program that
+  launch agent. When the harness ends, its process group and descendants are killed; a program that
   deliberately detached itself from both could keep running until you log out, still confined by
   the same sandbox. Use `generic` for work where that trade is acceptable, and prefer the narrow
   types when one fits.
@@ -310,5 +314,5 @@ Be aware of what the layers do **not** cover.
 4. Do not point tasks at folders that contain secrets outside the deny list.
 5. Keep the Notion token file at mode 600, and the integration's access minimal.
 6. Skim the morning report and, now and then, the journal of a task
-   (`idle-agent journal --task ID`, and `pi-N.jsonl` for every command the model ran).
+   (`idle-agent journal --task ID`, and `harness-N.jsonl` for every command the model ran).
 6. Run the test suite, including the sandbox boundary tests, after macOS upgrades.

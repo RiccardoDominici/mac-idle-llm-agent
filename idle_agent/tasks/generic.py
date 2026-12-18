@@ -10,7 +10,7 @@ execution/seed.py: the original is never the workspace, heavy directories are sk
 directory is copied without its remotes, COPY_MAX_BYTES cap); without it, empty. Caches and
 per-user tool configuration live in the hidden TOOLS_DIR of the workspace (execution/toolenv.py).
 
-Before pi runs, `populate` writes <work_dir>/<id>/<work>.start.json, outside what the model can
+Before the harness runs, `populate` writes <work_dir>/<id>/<work>.start.json, outside what the model can
 write: the manifest of the workspace as the model received it, and a snapshot of the original folder.
 
 Check (minimal, by design; the model's test command is never run by the agent):
@@ -63,7 +63,7 @@ class Generic(TaskHandler):
     # back dozens of times. Three identical calls in a row (cfg.loop_in_a_row) still stop it.
     loop_total = 60
     # an implementation can take hours: an attempt that ended without passing the check (no report
-    # yet, a loop, a pi error) is continued where it is, not redone from an empty or fresh copy
+    # yet, a loop, a harness error) is continued where it is, not redone from an empty or fresh copy
     continue_after_failed_check = True
 
     def problems(self, c: Task) -> str:

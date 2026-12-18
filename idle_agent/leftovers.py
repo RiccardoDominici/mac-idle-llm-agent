@@ -1,6 +1,6 @@
 """Leftover processes after a crash (docs/design.md §4: the model must never stay loaded when the agent is gone).
 
-The model server and pi run in their own sessions, so if the agent dies hard (SIGKILL, crash, logout)
+The model server and the harness run in their own sessions, so if the agent dies hard (SIGKILL, crash, logout)
 they survive it. Each one is recorded in a pid file while alive; at startup the agent kills whatever is
 still recorded, after checking the process really is ours (pids get reused)."""
 from __future__ import annotations
@@ -16,7 +16,7 @@ from idle_agent.execution.processes import alive
 # what the command line of each recorded process must contain to be considered ours. Whoever records
 # a process can add its own signature: the model server records its whole configured command line, so
 # that a generic launcher (python3 -m …, sh start.sh) is never matched by name alone when a pid is reused.
-SIGNATURES = {"server": ("llama-server",), "pi": ("pi", "sandbox-exec", "node")}
+SIGNATURES = {"server": ("llama-server",), "harness": ("openhands_runner", "sandbox-exec")}
 
 
 def _dir(data_dir: Path) -> Path:

@@ -22,7 +22,7 @@ def tool_rules(minutes: float) -> str:
     """What every prompt says about long commands, appended by the executor (execution/run_task.py):
     the limit of cfg.tool_call_max_min, which the model cannot know otherwise, and the commands that
     made it necessary. `minutes` <= 0: there is no limit, the advice stays."""
-    killed = (f"- A command that runs for more than {minutes:g} minutes is killed (exit code 137) and its output "
+    killed = (f"- A command that runs for more than {minutes:g} minutes is killed together with its shell, and its output "
               f"is lost. Give a command that may take long a timeout of its own, and narrow it down.\n"
               if minutes > 0 else "")
     return ("\nLong commands:\n" + killed +
@@ -43,7 +43,7 @@ class TaskHandler:
     continue_after_failed_check: bool = False
 
     def problems(self, c: Task) -> str:
-        """Non-empty if the task cannot even start: it fails at once, pi is not run."""
+        """Non-empty if the task cannot even start: it fails at once, the harness is not run."""
         return ""
 
     def populate(self, c: Task, cfg, workcopy: WorkCopy) -> None:
@@ -57,16 +57,16 @@ class TaskHandler:
         return []
 
     def before_run(self, c: Task, work: Path) -> None:
-        """Called right before EVERY run of pi for this task: the first one, a resume, a continuation.
+        """Called right before EVERY run of the harness for this task: the first one, a resume, a continuation.
         Not called when only the check is left to run. Default: nothing."""
 
     def after_run(self, c: Task, work: Path) -> None:
-        """Called right after every run of pi, however it ended (finished, stopped, killed, an error
+        """Called right after every run of the harness, however it ended (finished, stopped, killed, an error
         in the executor). Together with `before_run` it brackets the only time the model works.
         Default: nothing."""
 
     def environment(self, work: Path) -> dict[str, str]:
-        """Extra variables for pi's (otherwise clean) environment, at every run of pi. Default: none."""
+        """Extra variables for the harness's (otherwise clean) environment, at every run of the harness. Default: none."""
         return {}
 
     def prompt(self, c: Task, work: Path, output_language: str = "English") -> str:
@@ -74,7 +74,7 @@ class TaskHandler:
         raise NotImplementedError
 
     def check(self, c: Task, work: Path, workcopy: WorkCopy) -> tuple[bool, str]:
-        """Deterministic check after pi. Returns (passed, outcome). Works whatever language the model
+        """Deterministic check after the harness. Returns (passed, outcome). Works whatever language the model
         wrote in: where the output has fixed headings or labels, English and Italian ones are accepted."""
         raise NotImplementedError
 

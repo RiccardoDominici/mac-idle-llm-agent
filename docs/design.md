@@ -12,7 +12,7 @@ For how to install and use the agent, start from the [README](../README.md).
 ## 1. Goal
 
 An autonomous agent that uses a **local** LLM (llama.cpp's `llama-server` driven by the
-[pi](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) coding harness) **only while the
+[OpenHands Software Agent SDK](https://docs.openhands.dev/sdk) as its harness) **only while the
 owner of the Mac is not using it** — at night, or whenever they are away. During that time it:
 
 - runs the tasks that people or other programs have put in a **queue**;
@@ -75,7 +75,7 @@ a minute. The model may start only if **all** of these are true:
 A sensor that cannot be read counts as "not satisfied" (fail safe).
 
 When it starts, it launches the model server and keeps the Mac awake only while that server lives
-(`caffeinate -i -w <pid>`). When the user comes back, it stops pi and the server **within a few
+(`caffeinate -i -w <pid>`). When the user comes back, it stops the harness and the server **within a few
 seconds**, which frees the memory, and puts the interrupted task back in the queue without counting
 an attempt.
 
@@ -104,7 +104,7 @@ Everything else on the Mac is not even a candidate. Every doubt keeps an app run
 
 | Left running | Why |
 |---|---|
-| the built-in never-freeze list: the agent's own menu bar app, the model server and pi; Docker, OrbStack and virtual machines; terminal emulators and shells; Claude and Claude Code, OpenCode; VS Code, Cursor, Zed, Xcode, JetBrains IDEs; password managers; fan-control and keep-awake tools; VPN and remote-access apps | they run the user's jobs overnight, or the Mac depends on them (a frozen fan-control app would leave the fans where they were while the model heats the Mac). It cannot be switched off |
+| the built-in never-freeze list: the agent's own menu bar app, the model server and the harness; Docker, OrbStack and virtual machines; terminal emulators and shells; Claude and Claude Code, OpenCode; VS Code, Cursor, Zed, Xcode, JetBrains IDEs; password managers; fan-control and keep-awake tools; VPN and remote-access apps | they run the user's jobs overnight, or the Mac depends on them (a frozen fan-control app would leave the fans where they were while the model heats the Mac). It cannot be switched off |
 | `freeze_never` in the configuration, and the menu bar app's own list | the user's choice |
 | an app one of whose own processes (inside its bundle) matches any of those lists | the app is, or contains, a protected program |
 | inside a frozen app: a helper that belongs to a protected program, with whatever it started | e.g. the native-messaging host of Claude's extension, run by the browser: the helper keeps running, the browser is frozen. A Claude session that drives the browser overnight would stall until the thaw: if you do that, put the browser in `freeze_never` |
@@ -181,9 +181,12 @@ short of memory.
 - One task at a time.
 - Every task works on a **copy**, never on the original: a git worktree on a new branch
   `idle-agent/<id>-<slug>` for code tasks, an empty folder under `work_dir` for the others.
-- pi runs non-interactively with JSON output, the configured thinking level (`model.thinking`, off by default), and without context files, extensions,
-  skills, prompt templates, themes or MCP servers. It gets a private configuration generated from
-  the agent's config; the user's own `~/.pi` is not used.
+- The harness (the OpenHands SDK, run by `idle_agent/runner/openhands_runner.py`) runs
+  non-interactively, with the configured thinking level (`model.thinking`, off by default) and only
+  the tools the model is given: a shell, a file editor and `finish`. Without user, public or project
+  skills, SDK memory, tracing or a download of the price list. Its home folder is the agent's own;
+  the user's own `~/.openhands` is never read. (Until December 2026 the harness was the pi coding
+  agent; the design above did not change with it.)
 - **macOS sandbox** (`sandbox-exec`): writes are allowed only in the working copy and in temporary
   folders; reading secrets is denied (SSH and cloud keys, keychains, shell startup files, `.env`
   files, the Notion token, browser and mail data, and more — see [security.md](security.md)). All
@@ -193,7 +196,7 @@ short of memory.
   model wrote proposals about notes it could not open. Only that path, reading only, `.env` files
   still denied; a source that is a hidden path or contains one makes the task fail unopened.
 - **The network is allowed** (web research, documentation), with these mitigations: no keys in the
-  environment of pi; text from the web is declared untrusted in every prompt; no task type involves
+  environment of the harness; text from the web is declared untrusted in every prompt; no task type involves
   sending data anywhere.
 - No time limit by default (`task_limit_min: 0`): a slow Mac or a large folder may need the whole
   night, and a limit failed good work on a night with memory pressure. What stops a run is a loop,
@@ -203,9 +206,10 @@ short of memory.
 - One tool call may run for `tool_call_max_min` minutes (default 20, 0 = no limit). While a tool runs
   the stream is silent, so nothing above can see a command that never returns, and it would hold the
   model in memory for the rest of the night. Past the limit only what the tool started is killed —
-  the descendants of this run of pi, never pi, never the model server — so that pi reports a failed
-  command and the model goes on. If the call is still running five minutes later (a tool inside pi,
-  nothing to kill), the run of pi is ended: one attempt, and the check runs. Every tool call is
+  the descendants of this run of the harness, never the harness, never the model server — and the
+  shell the command runs in, so that the harness reports a failed command and the model goes on, in
+  a new shell. If the call is still running five minutes later (a tool inside the harness, nothing to
+  kill), the run of the harness is ended: one attempt, and the check runs. Every tool call is
   journaled when it starts, and every prompt states the limit and forbids searching the whole home
   folder.
 - A model that generates slower than `min_generation_tps` tokens per second (default 1) for
@@ -216,11 +220,11 @@ short of memory.
 - Memory stops that repeat with nothing finished in between are not retried for ever: after
   `memory_stops_max` in a row (default 3) the agent stops trying until the user has used the Mac
   again, asks with "Start working now", or 18 hours have passed.
-- After pi, the **automatic check** of the task type runs: deterministic, never the model's own
+- After the harness, the **automatic check** of the task type runs: deterministic, never the model's own
   judgment. Passed → Done or Needs review (with the branch or file). Failed → one more attempt on a
   fresh copy, then Failed with the reason. A `generic` task keeps its copy instead: the next attempt
   continues in the same workspace (§5-bis).
-- The check runs whatever way pi ended (finished, time limit, loop, error): a model that wrote a
+- The check runs whatever way the harness ended (finished, time limit, loop, error): a model that wrote a
   good result and then looped still passes, and the abnormal ending is noted in the outcome.
 - **Never**: push, merge, deletions outside the copy, sudo, changes to system settings, to Docker or
   to other programs on the Mac.
@@ -229,13 +233,14 @@ short of memory.
 
 - **An interrupted task resumes where it stopped**, not from the beginning. This holds when the user
   comes back, for "Stop working", for a crash and for a reboot. The resumed attempt uses the same
-  working copy (files already written included) and the same pi session: pi reloads the
-  conversation and receives a "continue from where you left off" message. If `task_limit_min` is set, the limit is reduced
+  working copy (files already written included) and the same conversation: the SDK reloads it from
+  its saved files and the model receives a "continue from where you left off" message. A tool call
+  that was running at the interruption is not run again by itself. If `task_limit_min` is set, the limit is reduced
   by the time already spent, with a floor (a third of the limit, at least 5 minutes, at most the
-  limit) because a resumed run must first re-read or restore its conversation. If pi had finished but the check had not run, the resume only runs the
+  limit) because a resumed run must first re-read or restore its conversation. If the harness had finished but the check had not run, the resume only runs the
   check. An interruption is not an attempt.
 - **The model does not read the conversation again from the start.** With llama.cpp, the server's
-  KV cache of the conversation is saved to disk while a task runs and restored before pi resumes.
+  KV cache of the conversation is saved to disk while a task runs and restored before the harness resumes.
   A save happens at most every `model.kv_save_interval_s` (default 300 s) and only when the
   conversation has grown by `model.kv_min_new_tokens` (default 8000): the model re-reads 8,000
   tokens in about a minute, while a full-context checkpoint is about 5 GB and a minute of writing,
@@ -249,23 +254,23 @@ short of memory.
   removed when the attempt is counted. A new attempt after a failed check starts from a new copy and
   a new session.
 - **A `generic` attempt that fails its check is continued, not redone**: an implementation can take
-  hours, and the usual failure is an ending before the last step (no `REPORT.md`, a loop, a pi
+  hours, and the usual failure is an ending before the last step (no `REPORT.md`, a loop, a harness
   error), not bad work. For the types with `continue_after_failed_check` the record of the counted
-  attempt is replaced by one for the next attempt: same working copy, a NEW pi session (the old
+  attempt is replaced by one for the next attempt: same working copy, a NEW session (the old
   conversation may be what went wrong, or near the context limit), the reason of the failure. The
   prompt of that attempt is the original one preceded by "a previous attempt worked in this folder
   and did not pass the check because …: continue from what is there". The start manifest is not
   rewritten, so the check still compares with the state before the first attempt. Nothing is
   written into the workspace by the agent. An interruption of the continued attempt resumes as
-  any other (same copy, same new session). If the copy was deleted by hand the task starts over; if the session file is
+  any other (same copy, same new session). If the copy was deleted by hand the task starts over; if the saved conversation is
   missing the original prompt is sent again.
-- **Automatic compaction** of the conversation is configured by the agent in pi's private settings,
-  whatever the user's own pi settings say. pi compacts when fewer than `reserve` tokens are free.
-  pi checks that threshold between one step and the next, but after it has been crossed one more
-  answer (`max_tokens`) and one tool result (pi truncates a result at 50 KB, about 13,000 tokens)
-  can still arrive, and both must fit. Hence: reserve ≥ `max_tokens` + 13,000. By default the
-  reserve is 30% of the context window and the recent part kept verbatim is 15%. Compactions are
-  recorded in the journal.
+- **Automatic compaction** of the conversation is configured by the agent. When fewer than `reserve`
+  tokens of the context window are free, the same model summarises the older part of the conversation
+  (the SDK's summarising condenser) and the work goes on. The threshold is checked between one step and
+  the next, but after it has been crossed one more answer (`max_tokens`) and one tool result (a result is
+  cut at 30,000 characters, about 10,000 tokens) can still arrive, and both must fit. Hence:
+  reserve ≥ `max_tokens` + 10,000. By default the reserve is 30% of the context window. Compactions
+  are recorded in the journal.
 
 ## 6. Task types
 
@@ -321,10 +326,10 @@ Decisions:
   read. The agent never modifies notes, never deletes files, never changes its own rules;
 - the `cleanup` and `memory` checks prove with a before/after snapshot that the inspected folder was
   not touched (the sandbox already forbids it; this is defence in depth). For `memory` the snapshot
-  is renewed at the start and at the end of every run of pi: the notes are the user's, a task can
+  is renewed at the start and at the end of every run of the harness: the notes are the user's, a task can
   wait and resume for days, and only a change made while the model works can be the model's. A
   change between the runs never fails the check; a change during a run fails it only where the
-  sandbox profile would have let pi write (the temporary folders). The outcome names what changed
+  sandbox profile would have let the model write (the temporary folders). The outcome names what changed
   meanwhile. No snapshot is still a failure;
 - `tests` tasks tolerate up to 12 identical tool calls, because re-running the tests after every
   change is normal;
@@ -394,10 +399,10 @@ possible to reconstruct what happened, in what order, and why.
 
 - `<data_dir>/journal/YYYY-MM-DD.jsonl`: one event per line with time, event name and data. Guard
   decisions (when they change, plus a reminder every 30 minutes), model start and stop and why, task
-  taken, end of pi, outcome of the check, compactions, resumes, interruptions, errors with the full
+  taken, end of the harness, outcome of the check, compactions, resumes, interruptions, errors with the full
   traceback.
-- `journal/tasks/<id>/`: all the material of one task — prompts, pi's complete JSON stream, the
-  check's verdict.
+- `journal/tasks/<id>/`: all the material of one task — prompts, the harness's complete JSON event
+  stream, the check's verdict.
 - `journal/server/YYYY-MM-DD.log`: the output of the model server.
 - The journal contains no secrets: environment variables are never written, and values that look
   like credentials are masked before reaching the disk.

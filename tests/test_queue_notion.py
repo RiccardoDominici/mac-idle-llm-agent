@@ -155,7 +155,7 @@ def _client(fake: FakeNotion, sleep=None, jitter=lambda: 0.0) -> NotionClient:
 
 class TestRichText(unittest.TestCase):
     def test_accents_stay_intact(self):
-        text = "perché è già più città, à è ì ò ù — niente «virgolette»"
+        text = "perché è già the harnessù città, à è ì ò ù — niente «virgolette»"
         items = rich_text(text)
         self.assertEqual(len(items), 1)
         self.assertEqual(items[0]["text"]["content"], text)
@@ -191,7 +191,7 @@ class TestRichText(unittest.TestCase):
 class TestTaskConversions(unittest.TestCase):
     def test_round_trip(self):
         c = _task(
-            title="Città & perché: più «test»",
+            title="Città & perché: the harnessù «test»",
             type=TaskType.RESEARCH,
             instructions="x" * 2500,
             folder="/home/someone/projects/àèìòù",
